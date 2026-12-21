@@ -83,8 +83,12 @@ test('lecturer opens check-in; registered student checks in once; others are ref
   await demoLogin('lecturer');
   await demoLogin('student');
   const open = await req('/a/demo-computer-science/courses/9203/checkin', { method: 'POST', as: 'lecturer' });
-  assert.equal(open.status, 200);
-  const code = /<p class="code">([A-Z0-9]{6})<\/p>/.exec(open.text)[1];
+  assert.equal(open.status, 303);
+  assert.match(open.location, /^\/a\/demo-computer-science\/meetings\/\d+\/live$/);
+  const live = await req(open.location, { as: 'lecturer' });
+  assert.equal(live.status, 200);
+  // The typed code stays available as a fallback for phones that cannot scan.
+  const code = /data-code="([A-Z0-9]{6})"/.exec(live.text)[1];
   const c1 = await req('/checkin', { method: 'POST', as: 'student', form: { code } });
   assert.equal(msg(c1), 'Checked in to CSC 301.');
   const c2 = await req('/checkin', { method: 'POST', as: 'student', form: { code } });

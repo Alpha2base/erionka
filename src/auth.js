@@ -34,6 +34,45 @@ function timingSafeEqual(a, b) {
   return r === 0;
 }
 
+// Any small signed value with an expiry (used for the pending QR check-in while a student signs in).
+export async function signValue(env, obj, ttlMs, now = Date.now()) {
+  const body = b64urlText(JSON.stringify({ ...obj, exp: now + ttlMs }));
+  return `${body}.${await hmac(await sessionSecret(env), 'v:' + body)}`;
+}
+export async function readValue(env, token, now = Date.now()) {
+  if (!token || !token.includes('.')) return null;
+  const [body, sig] = token.split('.');
+  if (!timingSafeEqual(sig, await hmac(await sessionSecret(env), 'v:' + body))) return null;
+  try { const v = JSON.parse(fromB64urlText(body)); return typeof v.exp === 'number' && v.exp >= now ? v : null; } catch { return null; }
+}
+
+export async function hmacHex(secret, data) {
+  const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return [...new Uint8Array(await crypto.subtle.sign('HMAC', key, enc.encode(data)))].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+export async function sha256Hex(s) {
+  return [...new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(s)))].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+// ---- The phone. A random id in a long-lived cookie; the database keeps only its SHA-256.
+export const DEVICE_COOKIE = 'erionka_device';
+export async function deviceOf(request) {
+  const raw = getCookie(request, DEVICE_COOKIE);
+  return raw && /^[a-f0-9]{32,64}$/.test(raw) ? { raw, hash: await sha256Hex(raw), fresh: false } : null;
+}
+export async function newDevice() {
+  const raw = randomId(24);
+  return { raw, hash: await sha256Hex(raw), fresh: true };
+}
+export const deviceCookie = (request, raw) => `${DEVICE_COOKIE}=${raw}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${400 * 86400}${secureFlag(request)}`;
+
+// A remembered phone signs its student in automatically on check-in pages (only there).
+export async function personFromDevice(env, request) {
+  const d = await deviceOf(request);
+  if (!d) return null;
+  return env.DB.prepare("SELECT p.id, p.email, p.name, p.picture FROM devices d JOIN people p ON p.id = d.person_id WHERE d.id = ? AND d.status = 'active' LIMIT 1").bind(d.hash).first();
+}
+
 export async function signSession(env, personId, now = Date.now()) {
   const body = b64urlText(JSON.stringify({ pid: personId, exp: now + SESSION_DAYS * 864e5 }));
   return `${body}.${await hmac(await sessionSecret(env), body)}`;

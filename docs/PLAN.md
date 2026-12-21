@@ -1,12 +1,12 @@
 # Build plan
 
-Each session builds one small module with its tests first. Read this file at the start of a session.
+Each session builds one small module with its tests first. Read this file and [HANDOFF.md](HANDOFF.md) at the start of a session.
 
 | # | Module | State |
 | --- | --- | --- |
 | 1 | Foundation: accounts, roles, Google sign-in, join codes, owner console | Pilot done |
 | 2 | Calendar: semester dates, events with audiences, closures | Pilot done (Google Calendar feed still to do) |
-| 3 | Courses and attendance: courses, registration, timetable clash checks, check-in, offline check-in | Pilot done |
+| 3 | Courses and attendance: courses, registration, timetable clash checks, check-in, offline check-in, rotating QR check-in with phone binding | Pilot done |
 | 4 | CA: grading schemes set by the HOD, assignments with Drive submission, quizzes, mark entry | Next |
 | 5 | Exams and results: exam timetable, online exams, approval chain, GPA and CGPA | |
 | 6 | Rota and notifications: duty rotas and swaps, push, email digests | |

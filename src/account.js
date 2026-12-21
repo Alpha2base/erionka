@@ -1,5 +1,6 @@
 // Pages inside one account: overview, semester dates, calendar, courses, timetable, people, check-in codes.
 
+import { openQr } from './qr.js';
 import { html, form, redirect, nowIso, isIsoDate, fmtDate, parseTime, fmtTime, DAYS, shortCode, HttpError, randomId } from './util.js';
 import { page } from './layout.js';
 import { ROLE_LABELS } from './roles.js';
@@ -229,16 +230,7 @@ export async function openCheckin(ctx, courseId) {
   const c = await env.DB.prepare('SELECT * FROM courses WHERE id = ? AND account_id = ?').bind(courseId, account.id).first();
   if (!c) throw new HttpError(404, 'Course not found.');
   need(access.manage || c.lecturer_id === person.id, 'Only the course lecturer can open check-in.');
-  const now = new Date();
-  const closes = new Date(now.getTime() + 15 * 60e3);
-  let code = shortCode();
-  for (let i = 0; i < 5 && (await env.DB.prepare('SELECT 1 FROM meetings WHERE code = ? AND closes_at > ?').bind(code, now.toISOString()).first()); i++) code = shortCode();
-  await env.DB.prepare('INSERT INTO meetings (account_id, course_id, code, opens_at, closes_at, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .bind(account.id, c.id, code, now.toISOString(), closes.toISOString(), person.id, now.toISOString()).run();
-  return view(ctx, `Check-in ${c.code}`, '/courses', html`<h1>${c.code} check-in is open</h1>
-    <p>Show this code in the room. Students go to <strong>${new URL(ctx.request.url).host}/checkin</strong> and type it.</p>
-    <p class="code">${code}</p><p class="muted">Open for 15 minutes, until ${closes.toISOString().slice(11, 16)} UTC. Phones without data can save the check-in and send it later today.</p>
-    <p><a class="btn quiet" href="/a/${account.slug}/courses/${c.id}">See attendance</a></p>`);
+  return openQr(ctx, c);
 }
 
 // ---------------------------------------------------------------- timetable

@@ -1,0 +1,291 @@
+// Rotating QR check-in.
+//
+// The lecturer's screen shows a circular QR code that changes every 10 seconds. Each code is
+//   /q/<meeting id>.<window>.<signature>   where window = floor(time / 10 s)
+// and signature = HMAC-SHA256(meeting secret, "<meeting id>.<window>"), cut to 16 hex characters.
+// The projector page computes the codes itself (it is given the secret), so the screen needs no
+// network after it loads. A photo of the code sent to a friend stops working within 30 seconds.
+//
+// Phones: the first phone a student checks in with is remembered (a random id in a long-lived
+// cookie; the database keeps only its hash). Later scans from that phone sign the student in
+// automatically. A different phone is held as "pending" until the lecturer approves it ("see the
+// lecturer"). One phone cannot check in two students for the same class.
+
+import { html, raw, nowIso, randomId, shortCode, form, json, redirect, HttpError } from './util.js';
+import { page } from './layout.js';
+import {
+  hmacHex, signValue, readValue, getCookie, deviceOf, newDevice, deviceCookie, googleConfigured,
+} from './auth.js';
+import { studentCount, audit } from './data.js';
+import { PERSONAS } from './demo.js';
+
+export const WINDOW_MS = 10_000;
+const PENDING = 'erionka_pending';
+const PENDING_MS = 10 * 60e3;
+const LEVELS = [100, 200, 300, 400, 500, 600];
+
+export const windowOf = (ms) => Math.floor(ms / WINDOW_MS);
+export const qrSig = async (secret, mid, w) => (await hmacHex(secret, `${mid}.${w}`)).slice(0, 16);
+
+// Accepts the current window, the two before it (time to scan and load) and one ahead (clock drift).
+export async function checkToken(env, token, now = Date.now()) {
+  const t = /^(\d{1,12})\.(\d{1,15})\.([a-f0-9]{16})$/.exec(String(token || ''));
+  if (!t) return { error: 'This is not a check-in code.' };
+  const mid = Number(t[1]), w = Number(t[2]);
+  const cur = windowOf(now);
+  if (w < cur - 2 || w > cur + 1) return { error: 'This code has expired. Scan the code on the screen again.' };
+  const m = await env.DB.prepare("SELECT m.*, c.code AS course_code, c.title AS course_title, a.slug, a.name AS account_name, a.student_cap FROM meetings m JOIN courses c ON c.id = m.course_id JOIN accounts a ON a.id = m.account_id WHERE m.id = ? AND m.mode = 'qr'").bind(mid).first();
+  if (!m || !m.secret) return { error: 'This check-in was not found.' };
+  if ((await qrSig(m.secret, mid, w)) !== t[3]) return { error: 'This code is not valid. Scan the code on the screen again.' };
+  const iso = new Date(now).toISOString();
+  if (iso < m.opens_at || iso > m.closes_at) return { error: `Check-in for ${m.course_code} is closed.` };
+  return { meeting: m, w };
+}
+
+const pendingCookie = (request, value, maxAge = PENDING_MS / 1000) =>
+  `${PENDING}=${value}; Path=/q; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${new URL(request.url).protocol === 'https:' ? '; Secure' : ''}`;
+
+// ---------------------------------------------------------------- core: one check-in with a phone
+
+// Decides whether this phone may check this student in, then records it. Returns
+// { ok, already, course } or { ok:false, reason: 'new_phone'|'shared_phone'|'not_student'|'closed', error }.
+export async function checkinWithDevice(env, person, meeting, device, atIso, now = new Date()) {
+  const at = atIso || now.toISOString();
+  if (at < meeting.opens_at || at > meeting.closes_at) return { ok: false, reason: 'closed', error: `Check-in for ${meeting.course_code} is closed.` };
+  const student = await env.DB.prepare("SELECT 1 FROM roles WHERE account_id = ? AND person_id = ? AND role = 'student'").bind(meeting.account_id, person.id).first();
+  if (!student) return { ok: false, reason: 'not_student' };
+
+  const [mine, other, sameRoom] = await env.DB.batch([
+    env.DB.prepare('SELECT id, status FROM devices WHERE person_id = ?').bind(person.id),
+    env.DB.prepare("SELECT 1 FROM devices WHERE id = ? AND person_id <> ? AND status = 'active' LIMIT 1").bind(device.hash, person.id),
+    env.DB.prepare('SELECT 1 FROM checkins WHERE meeting_id = ? AND device = ? AND person_id <> ? LIMIT 1').bind(meeting.id, device.hash, person.id),
+  ]);
+  if (other.results.length || sameRoom.results.length) {
+    return { ok: false, reason: 'shared_phone', error: 'This phone is already used by another student. Each student checks in on their own phone. See your lecturer.' };
+  }
+  const rows = mine.results;
+  const thisOne = rows.find((r) => r.id === device.hash);
+  const hasActive = rows.some((r) => r.status === 'active');
+  if (!hasActive) {
+    // First phone (or the old one was removed): remember it.
+    await env.DB.prepare("INSERT INTO devices (id, person_id, status, label, created_at) VALUES (?, ?, 'active', ?, ?) ON CONFLICT (id, person_id) DO UPDATE SET status = 'active'")
+      .bind(device.hash, person.id, device.label || null, nowIso()).run();
+  } else if (!thisOne || thisOne.status !== 'active') {
+    if (!thisOne) {
+      await env.DB.prepare("INSERT INTO devices (id, person_id, status, label, created_at) VALUES (?, ?, 'pending', ?, ?)").bind(device.hash, person.id, device.label || null, nowIso()).run();
+    } else if (thisOne.status === 'revoked') {
+      return { ok: false, reason: 'new_phone', error: 'Your lecturer did not approve this phone. Use your usual phone or see your lecturer.' };
+    }
+    return { ok: false, reason: 'new_phone', error: 'This is a new phone for your account. See your lecturer: they approve it on their screen, then scan again.' };
+  }
+
+  // Registered for the course? A student who scans in class is added to it.
+  await env.DB.prepare('INSERT OR IGNORE INTO registrations (course_id, person_id, account_id) VALUES (?, ?, ?)').bind(meeting.course_id, person.id, meeting.account_id).run();
+  const r = await env.DB.prepare('INSERT OR IGNORE INTO checkins (meeting_id, person_id, account_id, at, received_at, offline, device) VALUES (?, ?, ?, ?, ?, 0, ?)')
+    .bind(meeting.id, person.id, meeting.account_id, at, now.toISOString(), device.hash).run();
+  return { ok: true, already: r.meta.changes === 0, course: meeting.course_code };
+}
+
+// ---------------------------------------------------------------- lecturer side
+
+export async function openQr(ctx, course) {
+  const { env, account, person } = ctx;
+  const now = new Date();
+  const closes = new Date(now.getTime() + 15 * 60e3);
+  // A short code is still kept, for a student whose camera will not scan.
+  let code = shortCode();
+  for (let i = 0; i < 5 && (await env.DB.prepare('SELECT 1 FROM meetings WHERE code = ? AND closes_at > ?').bind(code, now.toISOString()).first()); i++) code = shortCode();
+  const r = await env.DB.prepare("INSERT INTO meetings (account_id, course_id, code, opens_at, closes_at, created_by, created_at, mode, secret) VALUES (?, ?, ?, ?, ?, ?, ?, 'qr', ?)")
+    .bind(account.id, course.id, code, now.toISOString(), closes.toISOString(), person.id, now.toISOString(), randomId(32)).run();
+  return redirect(`/a/${account.slug}/meetings/${r.meta.last_row_id}/live`, 303);
+}
+
+async function staffMeeting(ctx, mid) {
+  const { env, account, access, person } = ctx;
+  const m = await env.DB.prepare('SELECT m.*, c.code AS course_code, c.title AS course_title, c.lecturer_id FROM meetings m JOIN courses c ON c.id = m.course_id WHERE m.id = ? AND m.account_id = ?').bind(mid, account.id).first();
+  if (!m) throw new HttpError(404, 'Check-in not found.');
+  if (!(access.manage || m.lecturer_id === person.id || m.created_by === person.id)) throw new HttpError(403, 'Only the course lecturer can see this.');
+  return m;
+}
+
+// The projector page. Everything moving on it is drawn by /live.js from the data attributes.
+export async function livePage(ctx, mid) {
+  const { request, account } = ctx;
+  const m = await staffMeeting(ctx, mid);
+  const origin = new URL(request.url).origin;
+  const body = html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${m.course_code} check-in</title><link rel="icon" href="/icon.svg"><link rel="stylesheet" href="/live.css"></head>
+<body class="live">
+<div class="stars" aria-hidden="true"></div>
+<main id="stage" data-mid="${m.id}" data-secret="${m.secret}" data-origin="${origin}" data-now="${Date.now()}" data-opens="${m.opens_at}" data-closes="${m.closes_at}"
+  data-status="/a/${account.slug}/meetings/${m.id}/status" data-devices="/a/${account.slug}/devices" data-close="/a/${account.slug}/meetings/${m.id}/close" data-code="${m.code}">
+  <header class="top"><div><span class="pill">Live check-in</span><h1>${m.course_code}</h1><p>${m.course_title}</p></div>
+    <div class="count"><span id="present">0</span><small>present</small></div></header>
+  <section class="orb-wrap">
+    <div class="orb" id="orb">
+      <svg class="rings" viewBox="0 0 600 600" aria-hidden="true">
+        <defs><linearGradient id="g1" x1="0" x2="1" y1="0" y2="1"><stop offset="0" stop-color="#7cf3ff"/><stop offset=".5" stop-color="#8b7bff"/><stop offset="1" stop-color="#ff7ad9"/></linearGradient></defs>
+        <circle class="ring r1" cx="300" cy="300" r="292" />
+        <circle class="ring r2" cx="300" cy="300" r="280" />
+        <circle class="timer-bg" cx="300" cy="300" r="268" />
+        <circle class="timer" id="timer" cx="300" cy="300" r="268" />
+      </svg>
+      <canvas id="qr" width="1040" height="1040" role="img" aria-label="Check-in QR code. It changes every 10 seconds."></canvas>
+    </div>
+    <p class="hint">Scan with your phone camera. The code changes every <strong>10 s</strong>. <span id="left"></span></p>
+  </section>
+  <aside class="side">
+    <h2>Just arrived</h2><ul id="recent" class="recent"></ul>
+    <h2>Phones to approve</h2><ul id="pending" class="pending"><li class="muted">None</li></ul>
+    <p class="fallback">No camera? Go to <strong>${new URL(origin).host}/checkin</strong> and type <strong class="mono">${m.code}</strong></p>
+    <p class="actions"><button id="closeNow" class="ghost">Close check-in</button> <a class="ghost" href="/a/${account.slug}/courses/${m.course_id}">Attendance</a></p>
+  </aside>
+</main>
+<script src="/vendor/qrcode.js"></script><script src="/live.js"></script>
+</body></html>`;
+  return new Response(String(body), { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
+}
+
+const initials = (name) => String(name || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((s) => s[0].toUpperCase()).join('');
+
+export async function liveStatus(ctx, mid) {
+  const { env, account } = ctx;
+  const m = await staffMeeting(ctx, mid);
+  const [count, recent, pending] = await env.DB.batch([
+    env.DB.prepare('SELECT COUNT(*) AS n FROM checkins WHERE meeting_id = ?').bind(m.id),
+    env.DB.prepare('SELECT p.name FROM checkins k JOIN people p ON p.id = k.person_id WHERE k.meeting_id = ? ORDER BY k.received_at DESC LIMIT 8').bind(m.id),
+    env.DB.prepare(`SELECT d.id, d.person_id, d.created_at, p.name, s.matric FROM devices d JOIN people p ON p.id = d.person_id
+      JOIN students s ON s.person_id = d.person_id AND s.account_id = ? WHERE d.status = 'pending' ORDER BY d.created_at DESC LIMIT 20`).bind(account.id),
+  ]);
+  return json({
+    present: count.results[0].n,
+    open: new Date().toISOString() <= m.closes_at,
+    closes: m.closes_at,
+    recent: recent.results.map((r) => ({ i: initials(r.name), name: r.name.split(' ')[0] })),
+    pending: pending.results.map((r) => ({ device: r.id, person: r.person_id, name: r.name, matric: r.matric, at: r.created_at })),
+  }, 200);
+}
+
+export async function closeMeeting(ctx, mid) {
+  const m = await staffMeeting(ctx, mid);
+  await ctx.env.DB.prepare('UPDATE meetings SET closes_at = ? WHERE id = ? AND closes_at > ?').bind(nowIso(), m.id, nowIso()).run();
+  return json({ ok: true });
+}
+
+// Approve or refuse a new phone. Approving makes it the student's only active phone.
+export async function decideDevice(ctx) {
+  const { env, account, access, person } = ctx;
+  if (!(access.manage || access.lecturer)) throw new HttpError(403, 'Only staff can approve phones.');
+  const f = await form(ctx.request);
+  const student = await env.DB.prepare('SELECT s.person_id FROM students s WHERE s.account_id = ? AND s.person_id = ?').bind(account.id, String(f.person || '')).first();
+  if (!student) throw new HttpError(404, 'Student not found in this account.');
+  const dev = await env.DB.prepare("SELECT id FROM devices WHERE id = ? AND person_id = ? AND status = 'pending'").bind(String(f.device || ''), student.person_id).first();
+  if (!dev) return json({ ok: false, error: 'Already decided.' });
+  const at = nowIso();
+  if (f.decision === 'approve') {
+    await env.DB.batch([
+      env.DB.prepare("UPDATE devices SET status = 'revoked', decided_by = ?, decided_at = ? WHERE person_id = ? AND status = 'active'").bind(person.id, at, student.person_id),
+      env.DB.prepare("UPDATE devices SET status = 'active', decided_by = ?, decided_at = ? WHERE id = ? AND person_id = ?").bind(person.id, at, dev.id, student.person_id),
+    ]);
+  } else {
+    await env.DB.prepare("UPDATE devices SET status = 'revoked', decided_by = ?, decided_at = ? WHERE id = ? AND person_id = ?").bind(person.id, at, dev.id, student.person_id).run();
+  }
+  await audit(env, account.id, person.id, f.decision === 'approve' ? 'phone approved' : 'phone refused', student.person_id);
+  return json({ ok: true });
+}
+
+// ---------------------------------------------------------------- student side
+
+// GET /q/<token>: the QR was scanned.
+export async function scan(ctx, token) {
+  const { env, request } = ctx;
+  const t = await checkToken(env, token);
+  if (t.error) return result(ctx, { ok: false, title: 'Scan again', error: t.error });
+  const pending = await signValue(env, { mid: t.meeting.id, at: new Date().toISOString() }, PENDING_MS);
+  return redirect('/q/done', 303, { 'set-cookie': pendingCookie(request, pending) });
+}
+
+// /q/done: sign in (Google, or the remembered phone), register on first use, then check in.
+export async function done(ctx) {
+  const { env, request } = ctx;
+  const p = await readValue(env, getCookie(request, PENDING));
+  if (!p) return result(ctx, { ok: false, title: 'Scan again', error: 'Scan the code on the screen to check in.' });
+  const m = await env.DB.prepare("SELECT m.*, c.code AS course_code, c.title AS course_title, a.slug, a.name AS account_name, a.student_cap FROM meetings m JOIN courses c ON c.id = m.course_id JOIN accounts a ON a.id = m.account_id WHERE m.id = ?").bind(p.mid).first();
+  if (!m) return result(ctx, { ok: false, title: 'Scan again', error: 'This check-in was not found.' });
+
+  const cookies = [];
+  // ctx.person is also set by a remembered phone (see index.js), on check-in pages only.
+  const person = ctx.person;
+  if (!person) return signInPage(ctx, m);
+
+  // First time in this department: matric number and level.
+  let student = await env.DB.prepare("SELECT 1 FROM roles WHERE account_id = ? AND person_id = ? AND role = 'student'").bind(m.account_id, person.id).first();
+  if (!student) {
+    if (request.method !== 'POST') return registerPage(ctx, person, m);
+    const f = await form(request);
+    const matric = String(f.matric || '').toUpperCase().trim().slice(0, 30);
+    const level = Number(f.level);
+    if (!matric || !LEVELS.includes(level)) return registerPage(ctx, person, m, 'Enter your matric number and choose your level.');
+    const taken = await env.DB.prepare('SELECT person_id FROM students WHERE account_id = ? AND matric = ?').bind(m.account_id, matric).first();
+    if (taken && taken.person_id !== person.id) return registerPage(ctx, person, m, 'That matric number is already registered to another student. See your lecturer.');
+    if ((await studentCount(env, m.account_id)) >= m.student_cap) {
+      await env.DB.prepare("INSERT OR IGNORE INTO join_requests (account_id, person_id, role, matric, level, status, created_at) VALUES (?, ?, 'student', ?, ?, 'pending', ?)").bind(m.account_id, person.id, matric, level, nowIso()).run();
+      return result(ctx, { ok: false, title: 'Waiting for approval', error: `${m.account_name} has reached its student limit, so your request was sent to the department. See your lecturer.` }, cookies);
+    }
+    await env.DB.batch([
+      env.DB.prepare('INSERT INTO students (account_id, person_id, matric, level) VALUES (?, ?, ?, ?) ON CONFLICT (account_id, person_id) DO UPDATE SET matric = excluded.matric, level = excluded.level').bind(m.account_id, person.id, matric, level),
+      env.DB.prepare("INSERT OR IGNORE INTO roles (person_id, account_id, role, scope, created_at) VALUES (?, ?, 'student', '', ?)").bind(person.id, m.account_id, nowIso()),
+    ]);
+    await audit(env, m.account_id, person.id, 'student registered by QR', matric);
+  }
+
+  let device = await deviceOf(request);
+  if (!device) { device = await newDevice(); cookies.push(deviceCookie(request, device.raw)); }
+  device.label = (request.headers.get('user-agent') || '').slice(0, 120);
+  const r = await checkinWithDevice(env, person, m, device, p.at);
+  if (r.ok) cookies.push(pendingCookie(request, '', 0));
+  return result(ctx, r.ok
+    ? { ok: true, title: r.already ? 'Already checked in' : 'You are checked in', course: m.course_code, courseTitle: m.course_title, name: person.name }
+    : { ok: false, title: r.reason === 'new_phone' ? 'See your lecturer' : r.reason === 'shared_phone' ? 'Use your own phone' : 'Not checked in', error: r.error, phone: r.reason === 'new_phone' }, cookies);
+}
+
+function signInPage(ctx, m) {
+  const demo = ctx.env.DEMO_MODE === '1';
+  const students = Object.entries(PERSONAS).filter(([, p]) => p.roles.includes('student'));
+  return page({ title: 'Check in', body: html`<section class="qr-card">
+    <p class="pill">${m.course_code}</p><h1>Sign in to check in</h1>
+    <p class="muted">First time? Sign in with your Gmail (Google) account. This phone is then remembered, so next time a scan is all it takes.</p>
+    ${googleConfigured(ctx.env) ? html`<p><a class="btn big" href="/auth/google?next=${encodeURIComponent('/q/done')}">Continue with Google</a></p>` : html`<p class="muted">Google sign-in is not set up on this pilot yet.</p>`}
+    ${demo ? html`<form method="post" action="/auth/demo"><input type="hidden" name="next" value="/q/done">
+      ${students.map(([k, p]) => html`<button class="quiet" name="as" value="${k}">Demo: sign in as ${p.name}</button> `)}
+      <button class="quiet" name="as" value="newstudent">Demo: a new student</button></form>` : ''}
+  </section>` });
+}
+
+function registerPage(ctx, person, m, error) {
+  return page({ title: 'Register', person, flash: error ? 'Error: ' + error : '', body: html`<section class="qr-card">
+    <p class="pill">${m.account_name}</p><h1>Welcome, ${String(person.name || '').split(' ')[0]}</h1>
+    <p class="muted">This is your first check-in with ${m.account_name}. Tell us who you are once; this phone will remember you.</p>
+    <form method="post" action="/q/done" class="box">
+      <label>Matric number<input name="matric" required autocapitalize="characters" autocomplete="off"></label>
+      <label>Level<select name="level">${LEVELS.map((l) => html`<option>${l}</option>`)}</select></label>
+      <button class="big">Register and check in to ${m.course_code}</button>
+    </form></section>` });
+}
+
+// The result screen: an animated 3D tick or a clear message.
+function result(ctx, r, cookies = []) {
+  const body = r.ok
+    ? html`<section class="success" aria-live="polite">
+        <div class="coin" aria-hidden="true"><div class="face front"><svg viewBox="0 0 52 52"><circle class="c" cx="26" cy="26" r="24"/><path class="t" d="M14 27l8 8 16-17"/></svg></div><div class="face back"></div></div>
+        <div class="burst" aria-hidden="true">${raw(Array.from({ length: 14 }, (_, i) => `<i style="--a:${i * (360 / 14)}deg;--d:${(i % 4) * 40}ms"></i>`).join(''))}</div>
+        <h1>${r.title}</h1><p class="big-course">${r.course}</p><p class="muted">${r.courseTitle}</p>
+        <p class="stamp">${r.name} &middot; ${new Date().toISOString().slice(11, 16)} UTC</p></section>`
+    : html`<section class="qr-card warn"><div class="warn-icon" aria-hidden="true">${r.phone ? raw('&#128241;') : '!'}</div><h1>${r.title}</h1><p>${r.error}</p>
+        ${r.phone ? html`<p class="muted">Show this screen to your lecturer. Once they approve the phone, scan the code again.</p>` : ''}</section>`;
+  const res = page({ title: r.title, person: ctx.person, body });
+  const out = new Response(res.body, { status: 200, headers: res.headers });
+  for (const c of cookies) out.headers.append('set-cookie', c);
+  return out;
+}
+

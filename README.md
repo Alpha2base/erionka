@@ -12,9 +12,17 @@ This is the pilot (build-order modules 1 to 3):
 | --- | --- |
 | Foundation | Open accounts (university, faculty, department), join codes, roles scoped to one account, Google sign-in, owner console with verification, 50-student cap for unverified accounts |
 | Calendar | Semester dates chosen by date, events with audiences (everyone, staff, one level, one course), holidays and closures |
-| Courses and attendance | Courses and lecturers, student course registration, weekly timetable with venue, lecturer and level clash checks, check-in codes, offline check-in, attendance rates against 75% |
+| Courses and attendance | Courses and lecturers, student course registration, weekly timetable with venue, lecturer and level clash checks, rotating circular QR check-in (changes every 10 s, Gmail sign-up on first scan, remembered phone after, new phone needs the lecturer), typed-code fallback, offline check-in, attendance rates against 75% |
 
 Next: CA and grading schemes, exams and results, rota, analytics, subscriptions. See [docs/PLAN.md](docs/PLAN.md).
+
+## QR check-in
+
+| Projector (lecturer) | Phone (student) |
+| --- | --- |
+| ![Projector](docs/img/qr-projector.jpg) | ![Phone](docs/img/qr-phone-success.jpg) |
+
+The lecturer presses **Open check-in** on a course. The projector shows a circular QR code that slowly rotates and changes every 10 seconds, with a countdown ring, a live count of who has arrived and a list of new phones to approve. A student scans it with the phone camera: the first time, they sign in with Google (Gmail) and give their matric number and level; after that the phone is remembered and a scan is all it takes. A different phone is held until the lecturer approves it, and one phone cannot check in two students.
 
 ## Try it
 

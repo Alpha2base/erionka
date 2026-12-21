@@ -7,6 +7,9 @@ workers_dev = true
 preview_urls = false
 keep_vars = true          # keep variables and secrets added in the Cloudflare dashboard between deploys
 
+[assets]
+directory = "./public"   # the projector page script, its styles and the QR library (served before the Worker)
+
 [vars]
 DEMO_MODE = "1"           # pilot: /demo signs in as made-up people in a sample department. Set to "0" before real data.
 # OWNER_EMAILS (comma-separated Google emails of the platform owner) is set in the dashboard, not here:

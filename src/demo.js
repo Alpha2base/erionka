@@ -1,9 +1,9 @@
 // Pilot demo: a sample department with made-up people, so the app can be shown before Google sign-in is set up.
 // Only active when DEMO_MODE = "1". Demo people use the reserved .invalid domain, so they can never be real accounts.
 
-import { html, nowIso, redirect, HttpError } from './util.js';
+import { html, nowIso, randomId, redirect, HttpError } from './util.js';
 import { page } from './layout.js';
-import { signSession, sessionCookie } from './auth.js';
+import { signSession, sessionCookie, safeNext } from './auth.js';
 
 export const DEMO_SLUG = 'demo-computer-science';
 const DEMO_ACCOUNT = 'demo-account';
@@ -123,9 +123,19 @@ export function demoPage(ctx) {
 export async function demoSignIn(ctx) {
   const { env, request } = ctx;
   if (env.DEMO_MODE !== '1') throw new HttpError(404, 'Not found');
-  const as = (await request.formData()).get('as');
-  const p = PERSONAS[as];
-  if (!p) throw new HttpError(400, 'Unknown demo person.');
+  const f = await request.formData();
+  const as = f.get('as');
+  const next = f.get('next') ? safeNext(f.get('next')) : `/a/${DEMO_SLUG}`;
   await ensureDemo(env);
-  return redirect(`/a/${DEMO_SLUG}`, 303, { 'set-cookie': sessionCookie(request, await signSession(env, p.id)) });
+  let id;
+  if (as === 'newstudent') {
+    // A fresh demo person with no department yet, to try first-scan registration.
+    id = 'demo-new-' + randomId(6);
+    await env.DB.prepare('INSERT INTO people (id, email, name, created_at) VALUES (?, ?, ?, ?)').bind(id, `${id}@${DOMAIN}`, 'New Student (Demo)', nowIso()).run();
+  } else {
+    const p = PERSONAS[as];
+    if (!p) throw new HttpError(400, 'Unknown demo person.');
+    id = p.id;
+  }
+  return redirect(next, 303, { 'set-cookie': sessionCookie(request, await signSession(env, id)) });
 }

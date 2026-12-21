@@ -8,6 +8,8 @@ import { getAccountBySlug } from './data.js';
 import { landing, login, me, openAccount, join, checkin, checkinApi } from './home.js';
 import { overview, semesters, calendar, courses, courseDetail, openCheckin, timetable, people } from './account.js';
 import { ownerConsole } from './owner.js';
+import { scan, done, livePage, liveStatus, closeMeeting, decideDevice } from './qr.js';
+import { personFromDevice } from './auth.js';
 import { demoPage, demoSignIn } from './demo.js';
 import { MANIFEST, ICON, SERVICE_WORKER, APP_JS } from './static.js';
 
@@ -42,8 +44,14 @@ async function route(request, env) {
 
   if (method === 'POST' && !sameOrigin(request)) throw new HttpError(403, 'This form was sent from another site and was refused.');
 
-  const person = await currentPerson(request, env);
+  let person = await currentPerson(request, env);
+  // A remembered phone signs its student in on the check-in pages only.
+  if (!person && (path.startsWith('/q/') || path === '/checkin' || path === '/api/checkin')) person = await personFromDevice(env, request);
   const ctx = { request, env, url, person };
+
+  const q = /^\/q\/([0-9a-f.]+)$/.exec(path);
+  if (path === '/q/done') return done(ctx);
+  if (q && method === 'GET') return scan(ctx, q[1]);
 
   if (path === '/') return landing(ctx);
   if (path === '/login') return login(ctx);
@@ -77,6 +85,11 @@ async function route(request, env) {
     const c = /^\/courses\/(\d+)(\/checkin)?$/.exec(rest);
     if (c && !c[2]) { if (!access.member) throw new HttpError(403, 'You are not a member of this account.'); return courseDetail(actx, Number(c[1])); }
     if (c && c[2] && method === 'POST') return openCheckin(actx, Number(c[1]));
+    const mt = /^\/meetings\/(\d+)\/(live|status|close)$/.exec(rest);
+    if (mt && mt[2] === 'live') return livePage(actx, Number(mt[1]));
+    if (mt && mt[2] === 'status') return liveStatus(actx, Number(mt[1]));
+    if (mt && mt[2] === 'close' && method === 'POST') return closeMeeting(actx, Number(mt[1]));
+    if (rest === '/devices' && method === 'POST') return decideDevice(actx);
   }
   throw new HttpError(404, 'Page not found.');
 }

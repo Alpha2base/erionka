@@ -22,7 +22,7 @@ export function makeD1() {
     prepare: (sql) => new Stmt(d1, sql),
     batch: async (stmts) => {
       raw.exec('BEGIN');
-      try { const out = []; for (const s of stmts) out.push(await s.run()); raw.exec('COMMIT'); return out; } catch (e) { raw.exec('ROLLBACK'); throw e; }
+      try { const out = []; for (const s of stmts) out.push(/^\s*(SELECT|WITH)\b/i.test(s.sql) ? await s.all() : await s.run()); raw.exec('COMMIT'); return out; } catch (e) { raw.exec('ROLLBACK'); throw e; }
     },
     exec: async (sql) => { raw.exec(sql); return { count: 1 }; },
   };
