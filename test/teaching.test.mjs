@@ -214,3 +214,15 @@ test('course coordinator: added by the HOD, sets semester dates and sees all rep
   assert.equal((await get('/people')).status, 403);
   assert.match(await (await get('/staff')).text(), /Course coordinator/);
 });
+
+test('demo has a course coordinator persona', async () => {
+  const { req, login } = setup();
+  await login('coordinator');
+  const home = await req(S, { as: 'coordinator' });
+  assert.equal(home.status, 200);
+  assert.match(home.text, /Semester dates/);
+  assert.equal((await req(`${S}/semester`, { as: 'coordinator' })).status, 200);
+  assert.equal((await req(`${S}/reports`, { as: 'coordinator' })).status, 200);
+  assert.equal((await req(`${S}/people`, { as: 'coordinator' })).status, 403);
+  assert.match((await req('/demo')).text, /Sign in as coordinator/);
+});
