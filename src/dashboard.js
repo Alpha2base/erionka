@@ -19,7 +19,7 @@ const ICONS = {
   alert: '<path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18h.01"/>',
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
 };
-const icon = (name) => raw(`<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`);
+export const icon = (name) => raw(`<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`);
 
 const tile = ({ href, ic, label, value, sub = '', tone = '' }) => html`<a class="tile ${tone ? `t-${tone}` : ''}" href="${href}" data-tilt>
   <span class="ti">${icon(ic)}</span><span class="tl">${label}</span><b class="tv">${value}</b><small>${sub}</small></a>`;

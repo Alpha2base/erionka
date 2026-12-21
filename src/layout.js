@@ -189,6 +189,8 @@ table.marks input{width:100%;min-width:70px}table.marks input.mark{max-width:90p
 .tile.t-warn .ti{background:linear-gradient(135deg,#f59e0b,#f97316)}.tile.t-bad .ti{background:linear-gradient(135deg,#ef4444,#db2777)}.tile.t-bad .tv{color:var(--bad)}
 .tile.t-go .ti{background:linear-gradient(135deg,#10b981,#0ea5e9)}.tile.t-go::after{content:"";position:absolute;top:12px;right:12px;width:8px;height:8px;border-radius:50%;background:#10b981;box-shadow:0 0 0 0 rgba(16,185,129,.6);animation:ping 1.6s infinite}
 @media (max-width:520px){.tiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.tile{min-height:110px;padding:12px}.tile .tv{font-size:22px}}
+.tiles.demo-tiles{grid-template-columns:repeat(auto-fill,minmax(300px,1fr))}.demo-tiles .tile{min-height:170px}.demo-tiles .tl{font-size:15px;color:var(--ink)}.demo-tiles small{flex:1;margin:4px 0 12px}.demo-tiles button{align-self:flex-start;font-size:14px;padding:8px 14px}
+@media (max-width:520px){.tiles.demo-tiles{grid-template-columns:1fr}.demo-tiles .tile{min-height:0}}
 /* course categories and filters */
 .cat{display:inline-grid;place-items:center;min-width:24px;height:24px;padding:0 6px;border-radius:8px;font-weight:800;font-size:12px;color:#fff}.cat-C{background:#3b5bfd}.cat-E{background:#8b5cf6}.cat-O{background:#0ea5e9}
 .filters{display:flex;gap:10px;flex-wrap:wrap;margin:6px 0 14px}
