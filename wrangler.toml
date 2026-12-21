@@ -1,0 +1,23 @@
+# Erionka pilot. Runs on the free workers.dev address; a custom subdomain can be added later with no code change
+# (sign-in works out its address from each request).
+name = "erionka"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+preview_urls = false
+keep_vars = true          # keep variables and secrets added in the Cloudflare dashboard between deploys
+
+[vars]
+DEMO_MODE = "1"           # pilot: /demo signs in as made-up people in a sample department. Set to "0" before real data.
+# OWNER_EMAILS (comma-separated Google emails of the platform owner) is set in the dashboard, not here:
+# a value here would overwrite the dashboard one on every deploy.
+# GOOGLE_CLIENT_ID is set in the dashboard; GOOGLE_CLIENT_SECRET as a secret. See docs/SETUP.md.
+
+[[d1_databases]]
+binding = "DB"
+database_name = "erionka"
+database_id = "00000000-0000-0000-0000-000000000000"   # filled in by the deploy workflow (it creates the database on first run)
+migrations_dir = "migrations"
+
+[observability]
+enabled = true

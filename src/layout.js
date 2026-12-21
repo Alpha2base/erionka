@@ -1,0 +1,44 @@
+// Page shell: one layout for every view, readable on a phone, installable as an app.
+
+import { html, raw } from './util.js';
+
+const CSS = `
+:root{--ink:#14202b;--muted:#5a6772;--line:#d9dee3;--bg:#f6f7f8;--card:#fff;--accent:#1f6feb;--good:#1a7f37;--warn:#9a6700;--bad:#cf222e}
+*{box-sizing:border-box}body{margin:0;font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:var(--ink);background:var(--bg)}
+a{color:var(--accent)}header{background:var(--card);border-bottom:1px solid var(--line);padding:10px 16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+header .brand{font-weight:700;text-decoration:none;color:var(--ink)}header .who{margin-left:auto;color:var(--muted);font-size:14px}
+.wrap{display:flex;max-width:1100px;margin:0 auto}nav.side{width:200px;padding:16px 8px;flex:none}nav.side a{display:block;padding:6px 12px;border-radius:6px;text-decoration:none;color:var(--muted)}
+nav.side a.on{background:#e7f0fe;color:var(--ink);font-weight:600}main{flex:1;padding:16px;min-width:0}
+@media (max-width:720px){.wrap{display:block}nav.side{width:auto;display:flex;overflow-x:auto;padding:8px}nav.side a{white-space:nowrap}}
+h1{font-size:22px;margin:4px 0 12px}h2{font-size:18px;margin:24px 0 8px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin:12px 0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px 14px}.card .k{color:var(--muted);font-size:13px}.card .v{font-size:22px;font-weight:700}
+table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}th{font-size:13px;color:var(--muted);font-weight:600}
+form.box{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px;display:grid;gap:10px;max-width:560px}
+label{display:grid;gap:4px;font-size:14px;color:var(--muted)}input,select,textarea{font:inherit;padding:8px;border:1px solid var(--line);border-radius:6px;background:#fff;color:var(--ink)}
+.row{display:flex;gap:10px;flex-wrap:wrap}.row>label{flex:1;min-width:140px}
+button,.btn{font:inherit;padding:8px 14px;border-radius:6px;border:1px solid var(--accent);background:var(--accent);color:#fff;cursor:pointer;text-decoration:none;display:inline-block}
+button.quiet,.btn.quiet{background:#fff;color:var(--accent)}form.inline{display:inline}
+.note{background:#fff8e6;border:1px solid #f0d58a;border-radius:8px;padding:10px 12px;margin:12px 0}.err{background:#ffebe9;border-color:#f5b5b0}.ok{background:#e9f7ec;border-color:#a9dcb4}
+.muted{color:var(--muted)}.bad{color:var(--bad);font-weight:600}.good{color:var(--good)}.tag{font-size:12px;border:1px solid var(--line);border-radius:10px;padding:1px 8px;color:var(--muted)}
+.code{font:700 28px/1.2 ui-monospace,Menlo,monospace;letter-spacing:4px}`;
+
+export function page({ title, person, account, access, active = '', body, flash = '' }) {
+  const nav = account ? accountNav(account, access, active) : '';
+  return new Response(html`<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} · Erionka</title>
+<link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#1f6feb">
+<style>${raw(CSS)}</style></head><body>
+<header><a class="brand" href="/">Erionka</a>${account ? html`<span>${account.name}${account.institution ? html` <span class="muted">· ${account.institution}</span>` : ''}${account.verified ? '' : html` <span class="tag">unverified</span>`}${account.demo ? html` <span class="tag">demo</span>` : ''}</span>` : ''}
+<span class="who">${person ? html`${person.name} · <a href="/me">My page</a> · <form class="inline" method="post" action="/logout"><button class="quiet" style="padding:2px 8px">Sign out</button></form>` : html`<a href="/login">Sign in</a>`}</span></header>
+<div class="wrap">${nav}<main>${flash ? html`<div class="note ${flash.startsWith('Error') ? 'err' : 'ok'}">${flash}</div>` : ''}${body}</main></div>
+<script src="/app.js" defer></script></body></html>`.toString(), { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
+}
+
+function accountNav(account, access, active) {
+  const base = `/a/${account.slug}`;
+  const items = [['', 'Overview'], ['/calendar', 'Calendar'], ['/timetable', 'Timetable'], ['/courses', 'Courses']];
+  if (access?.manage) items.push(['/semester', 'Semester dates'], ['/people', 'People']);
+  return html`<nav class="side">${items.map(([p, label]) => html`<a href="${base + p}" class="${active === p ? 'on' : ''}">${label}</a>`)}</nav>`;
+}

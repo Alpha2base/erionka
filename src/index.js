@@ -1,0 +1,107 @@
+// Erionka: request router. One Worker serves every account and role.
+
+import { html, text, redirect, HttpError } from './util.js';
+import { page } from './layout.js';
+import { currentPerson, isOwner, startGoogle, finishGoogle, clearCookie } from './auth.js';
+import { accessFor } from './roles.js';
+import { getAccountBySlug } from './data.js';
+import { landing, login, me, openAccount, join, checkin, checkinApi } from './home.js';
+import { overview, semesters, calendar, courses, courseDetail, openCheckin, timetable, people } from './account.js';
+import { ownerConsole } from './owner.js';
+import { demoPage, demoSignIn } from './demo.js';
+import { MANIFEST, ICON, SERVICE_WORKER, APP_JS } from './static.js';
+
+const SECURITY_HEADERS = {
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'strict-origin-when-cross-origin',
+  'x-frame-options': 'DENY',
+  'content-security-policy': "default-src 'self'; img-src 'self' data: https://*.googleusercontent.com; style-src 'self' 'unsafe-inline'; script-src 'self'; form-action 'self' https://accounts.google.com; frame-ancestors 'none'; base-uri 'none'",
+};
+
+// Forms must come from this site (stops another site posting on a signed-in person's behalf).
+function sameOrigin(request) {
+  const origin = request.headers.get('origin');
+  if (origin) return origin === new URL(request.url).origin;
+  const ref = request.headers.get('referer');
+  return ref ? new URL(ref).origin === new URL(request.url).origin : false;
+}
+
+const asset = (body, type, cache = 'public, max-age=3600') => new Response(body, { headers: { 'content-type': type, 'cache-control': cache } });
+
+async function route(request, env) {
+  const url = new URL(request.url);
+  const path = url.pathname.replace(/\/+$/, '') || '/';
+  const method = request.method;
+  if (!['GET', 'HEAD', 'POST'].includes(method)) throw new HttpError(405, 'Method not allowed');
+
+  if (path === '/manifest.webmanifest') return asset(MANIFEST, 'application/manifest+json');
+  if (path === '/icon.svg') return asset(ICON, 'image/svg+xml');
+  if (path === '/sw.js') return asset(SERVICE_WORKER, 'text/javascript', 'no-cache');
+  if (path === '/app.js') return asset(APP_JS, 'text/javascript', 'no-cache');
+  if (path === '/health') return text('ok');
+
+  if (method === 'POST' && !sameOrigin(request)) throw new HttpError(403, 'This form was sent from another site and was refused.');
+
+  const person = await currentPerson(request, env);
+  const ctx = { request, env, url, person };
+
+  if (path === '/') return landing(ctx);
+  if (path === '/login') return login(ctx);
+  if (path === '/auth/google') return startGoogle(request, env);
+  if (path === '/auth/callback') return finishGoogle(request, env);
+  if (path === '/auth/demo' && method === 'POST') return demoSignIn(ctx);
+  if (path === '/demo') return demoPage(ctx);
+  if (path === '/logout' && method === 'POST') return redirect('/', 303, { 'set-cookie': clearCookie(request) });
+  if (path === '/privacy') return privacy(ctx);
+  if (path === '/me') return me(ctx);
+  if (path === '/new') return openAccount(ctx);
+  if (path === '/join') return join(ctx);
+  if (path === '/checkin') return checkin(ctx);
+  if (path === '/api/checkin' && method === 'POST') return checkinApi(ctx);
+  if (path === '/owner') return ownerConsole(ctx);
+
+  const m = /^\/a\/([a-z0-9-]+)(\/.*)?$/.exec(path);
+  if (m) {
+    if (!person) return redirect(`/login?next=${encodeURIComponent(path)}`);
+    const account = await getAccountBySlug(env, m[1]);
+    if (!account) throw new HttpError(404, 'No account at this address.');
+    const access = await accessFor(env, person, account, { owner: isOwner(env, person) });
+    const actx = { ...ctx, account, access };
+    const rest = m[2] || '';
+    if (rest === '') return overview(actx);
+    if (rest === '/semester') return semesters(actx);
+    if (rest === '/calendar') return calendar(actx);
+    if (rest === '/courses') return courses(actx);
+    if (rest === '/timetable') return timetable(actx);
+    if (rest === '/people') return people(actx);
+    const c = /^\/courses\/(\d+)(\/checkin)?$/.exec(rest);
+    if (c && !c[2]) { if (!access.member) throw new HttpError(403, 'You are not a member of this account.'); return courseDetail(actx, Number(c[1])); }
+    if (c && c[2] && method === 'POST') return openCheckin(actx, Number(c[1]));
+  }
+  throw new HttpError(404, 'Page not found.');
+}
+
+function privacy(ctx) {
+  return page({ title: 'Privacy', person: ctx.person, body: html`<h1>Privacy</h1>
+    <p>Each university, faculty or department decides what information about its staff and students is held here and is the data controller for it; the platform stores and handles it on their instructions. Files stay in each account's own Google Drive; this site stores only links.</p>
+    <p>We collect your name, email address and profile picture from Google sign-in, and the academic records your institution keeps here (courses, timetable, attendance). We do not sell data or show advertising.</p>
+    <p class="muted">Pilot notice: this is a pilot. The full privacy policy will be published here before any real department's data is added.</p>` });
+}
+
+export default {
+  async fetch(request, env) {
+    let res;
+    try {
+      res = await route(request, env);
+    } catch (e) {
+      const status = e instanceof HttpError ? e.status : 500;
+      if (status === 500) console.error(e);
+      const person = await currentPerson(request, env).catch(() => null);
+      res = page({ title: status === 404 ? 'Not found' : 'Problem', person, body: html`<h1>${status === 404 ? 'Not found' : 'Sorry'}</h1><p>${status === 500 ? 'Something went wrong. Please try again.' : e.message}</p><p><a href="/">Home</a></p>` });
+      res = new Response(res.body, { status, headers: res.headers });
+    }
+    const out = new Response(res.body, res);
+    for (const [k, v] of Object.entries(SECURITY_HEADERS)) if (!out.headers.has(k)) out.headers.set(k, v);
+    return out;
+  },
+};

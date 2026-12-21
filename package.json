@@ -1,0 +1,15 @@
+{
+  "name": "erionka",
+  "private": true,
+  "type": "module",
+  "description": "Erionka: open-source academic platform for universities, faculties and departments (Cloudflare Worker + D1)",
+  "license": "AGPL-3.0-only",
+  "scripts": {
+    "test": "node --no-warnings --test test/*.test.mjs",
+    "dev": "wrangler d1 migrations apply DB --local && wrangler dev",
+    "deploy": "wrangler d1 migrations apply DB --remote && wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}

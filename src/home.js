@@ -1,0 +1,166 @@
+// Pages outside any one account: landing, sign-in, my page, opening an account, joining one, check-in.
+
+import { html, form, redirect, nowIso, slugify, shortCode, randomId, fmtTime, json, HttpError } from './util.js';
+import { page } from './layout.js';
+import { ROLE_LABELS } from './roles.js';
+import { googleConfigured, isOwner } from './auth.js';
+import { audit, slotsFor, currentSemester } from './data.js';
+
+const flash = (url) => url.searchParams.get('msg') || '';
+
+export function landing(ctx) {
+  const { env, person } = ctx;
+  return page({ title: 'Welcome', person, body: html`<h1>Erionka</h1>
+    <p>An open-source academic platform for universities, faculties and departments: semester dates, calendars, courses, timetables with clash checks, and class check-in that works on weak networks.</p>
+    <p>Any university, faculty or department can open its own account. Small accounts (up to 50 students) are free.</p>
+    <p>${person ? html`<a class="btn" href="/me">Go to my page</a>` : html`<a class="btn" href="/login">Sign in with Google</a>`}
+      <a class="btn quiet" href="/new">Open an account</a> <a class="btn quiet" href="/join">Join with a code</a></p>
+    ${env.DEMO_MODE === '1' ? html`<div class="note"><strong>Pilot demo:</strong> <a href="/demo">try the sample Computer Science department</a> as an HOD, administrator, lecturer or student. Demo data only.</div>` : ''}
+    <p class="muted">Source code: <a href="https://github.com/Alpha2base/erionka">github.com/Alpha2base/erionka</a> (AGPL-3.0). <a href="/privacy">Privacy</a></p>` });
+}
+
+export function login(ctx) {
+  const { env, url } = ctx;
+  const next = url.searchParams.get('next') || '/me';
+  return page({ title: 'Sign in', person: null, flash: flash(url), body: html`<h1>Sign in</h1>
+    ${googleConfigured(env) ? html`<p><a class="btn" href="/auth/google?next=${encodeURIComponent(next)}">Sign in with Google</a></p><p class="muted">Any Google account works, including personal Gmail.</p>`
+      : html`<div class="note">Google sign-in is not set up on this copy yet (see docs/SETUP.md).${env.DEMO_MODE === '1' ? html` Meanwhile, <a href="/demo">try the demo</a>.` : ''}</div>`}` });
+}
+
+export async function me(ctx) {
+  const { env, person, url } = ctx;
+  if (!person) return redirect('/login?next=/me');
+  const { results } = await env.DB.prepare('SELECT r.role, r.scope, a.slug, a.name, a.kind, a.institution FROM roles r JOIN accounts a ON a.id = r.account_id WHERE r.person_id = ? ORDER BY a.name, r.role').bind(person.id).all();
+  const { results: pending } = await env.DB.prepare("SELECT j.role, a.name FROM join_requests j JOIN accounts a ON a.id = j.account_id WHERE j.person_id = ? AND j.status = 'pending'").bind(person.id).all();
+  const accounts = new Map();
+  for (const r of results) {
+    if (!accounts.has(r.slug)) accounts.set(r.slug, { ...r, roles: [] });
+    accounts.get(r.slug).roles.push(ROLE_LABELS[r.role] + (r.scope ? ` (${r.scope} level)` : ''));
+  }
+  // Today's classes across every account where this person studies.
+  const today = ((new Date().getUTCDay() + 6) % 7) + 1;
+  const classes = [];
+  for (const a of accounts.values()) {
+    if (!a.roles.includes(ROLE_LABELS.student)) continue;
+    const acc = await env.DB.prepare('SELECT id FROM accounts WHERE slug = ?').bind(a.slug).first();
+    const sem = await currentSemester(env, acc.id);
+    const { results: reg } = await env.DB.prepare('SELECT course_id FROM registrations WHERE account_id = ? AND person_id = ?').bind(acc.id, person.id).all();
+    const ids = new Set(reg.map((r) => r.course_id));
+    for (const s of await slotsFor(env, acc.id, sem?.id)) if (s.day === today && ids.has(s.course_id)) classes.push(s);
+  }
+  classes.sort((a, b) => a.start_min - b.start_min);
+  return page({ title: 'My page', person, flash: flash(url), body: html`<h1>${person.name}</h1><p class="muted">${person.email}</p>
+    ${isOwner(env, person) ? html`<p><a class="btn" href="/owner">Owner console</a></p>` : ''}
+    <h2>My accounts</h2>${accounts.size ? html`<table><tr><th>Account</th><th>My roles</th></tr>${[...accounts.values()].map((a) => html`<tr><td><a href="/a/${a.slug}">${a.name}</a>${a.institution ? html` <span class="muted">· ${a.institution}</span>` : ''}</td><td>${a.roles.join(', ')}</td></tr>`)}</table>`
+      : html`<p class="muted">You are not in any account yet.</p>`}
+    ${pending.length ? html`<p class="muted">Waiting for approval: ${pending.map((p) => `${p.name} (${p.role})`).join(', ')}</p>` : ''}
+    ${classes.length ? html`<h2>Today</h2><table>${classes.map((s) => html`<tr><td>${fmtTime(s.start_min)}–${fmtTime(s.end_min)}</td><td>${s.code} · ${s.title}</td><td>${s.venue}</td></tr>`)}</table>` : ''}
+    <p><a class="btn" href="/checkin">Check in to a class</a> <a class="btn quiet" href="/join">Join an account</a> <a class="btn quiet" href="/new">Open an account</a></p>` });
+}
+
+// ---------------------------------------------------------------- open an account
+
+export async function openAccount(ctx) {
+  const { env, person, request, url } = ctx;
+  if (!person) return redirect('/login?next=/new');
+  if (request.method === 'POST') {
+    const f = await form(request);
+    const kind = ['university', 'faculty', 'department'].includes(f.kind) ? f.kind : null;
+    if (!kind) return redirect('/new?msg=' + encodeURIComponent('Error: choose university, faculty or department.'));
+    if (!f.name || f.name.length < 3) return redirect('/new?msg=' + encodeURIComponent('Error: enter the name.'));
+    if (kind !== 'university' && (!f.institution || f.institution.length < 3)) return redirect('/new?msg=' + encodeURIComponent('Error: enter the university or college it belongs to.'));
+    const domain = String(f.email_domain || '').toLowerCase().replace(/^@/, '');
+    if (domain && !/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain)) return redirect('/new?msg=' + encodeURIComponent('Error: the email domain should look like unilag.edu.ng.'));
+    const base = slugify(`${f.name} ${f.institution || ''}`) || 'account';
+    let slug = base;
+    for (let i = 2; await env.DB.prepare('SELECT 1 FROM accounts WHERE slug = ?').bind(slug).first(); i++) slug = `${base}-${i}`;
+    const id = randomId();
+    await env.DB.prepare('INSERT INTO accounts (id, slug, name, kind, institution, email_domain, join_code, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(id, slug, f.name.slice(0, 120), kind, kind === 'university' ? f.name.slice(0, 120) : f.institution.slice(0, 120), domain || null, shortCode(8), nowIso()).run();
+    await env.DB.prepare('INSERT INTO roles (person_id, account_id, role, scope, created_at) VALUES (?, ?, ?, ?, ?)').bind(person.id, id, 'admin', '', nowIso()).run();
+    if (kind === 'department' && f.i_am_hod === '1') await env.DB.prepare('INSERT INTO roles (person_id, account_id, role, scope, created_at) VALUES (?, ?, ?, ?, ?)').bind(person.id, id, 'hod', '', nowIso()).run();
+    await audit(env, id, person.id, 'account.open', `${kind} ${f.name}`);
+    return redirect(`/a/${slug}?msg=` + encodeURIComponent('Account opened. Next: set the semester dates, then share the join code.'));
+  }
+  return page({ title: 'Open an account', person, flash: flash(url), body: html`<h1>Open an account</h1>
+    <p>A university, faculty or department can open its own account. It starts unverified and free for up to 50 students.</p>
+    <form class="box" method="post"><label>This account is for a<select name="kind"><option value="department">Department</option><option value="faculty">Faculty</option><option value="university">University</option></select></label>
+    <label>Name<input name="name" placeholder="Department of Computer Science" required maxlength="120"></label>
+    <label>University or college (not needed for a university)<input name="institution" placeholder="University of Lagos" maxlength="120"></label>
+    <label>Official email domain (optional)<input name="email_domain" placeholder="unilag.edu.ng"></label>
+    <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="i_am_hod" value="1"> I am the Head of this department</label>
+    <p class="muted">By opening an account you confirm you are authorised to act for it, and you accept the terms and the <a href="/privacy">privacy policy</a>.</p>
+    <button>Open account</button></form>` });
+}
+
+// ---------------------------------------------------------------- join with a code
+
+export async function join(ctx) {
+  const { env, person, request, url } = ctx;
+  if (!person) return redirect('/login?next=/join');
+  if (request.method === 'POST') {
+    const f = await form(request);
+    const acc = await env.DB.prepare('SELECT * FROM accounts WHERE join_code = ?').bind(String(f.code || '').toUpperCase().replace(/\s/g, '')).first();
+    if (!acc) return redirect('/join?msg=' + encodeURIComponent('Error: no account has that join code.'));
+    const role = f.role === 'lecturer' ? 'lecturer' : 'student';
+    let matric = null, level = null;
+    if (role === 'student') {
+      matric = String(f.matric || '').toUpperCase().slice(0, 30);
+      level = Number(f.level);
+      if (!matric) return redirect('/join?msg=' + encodeURIComponent('Error: enter your matric number.'));
+      if (![100, 200, 300, 400, 500, 600].includes(level)) return redirect('/join?msg=' + encodeURIComponent('Error: choose your level.'));
+    }
+    await env.DB.prepare(`INSERT INTO join_requests (account_id, person_id, role, matric, level, status, created_at) VALUES (?, ?, ?, ?, ?, 'pending', ?)
+      ON CONFLICT (account_id, person_id, role) DO UPDATE SET matric = excluded.matric, level = excluded.level, status = CASE WHEN join_requests.status = 'approved' THEN 'approved' ELSE 'pending' END`)
+      .bind(acc.id, person.id, role, matric, level, nowIso()).run();
+    return redirect('/me?msg=' + encodeURIComponent(`Request sent to ${acc.name}. You will see it under My accounts once approved.`));
+  }
+  return page({ title: 'Join an account', person, flash: flash(url), body: html`<h1>Join an account</h1>
+    <form class="box" method="post"><label>Join code (from your department)<input name="code" required autocapitalize="characters"></label>
+    <label>I am a<select name="role"><option value="student">Student</option><option value="lecturer">Lecturer</option></select></label>
+    <div class="row"><label>Matric number (students)<input name="matric"></label><label>Level (students)<select name="level">${[100, 200, 300, 400, 500, 600].map((l) => html`<option>${l}</option>`)}</select></label></div>
+    <button>Send request</button></form>` });
+}
+
+// ---------------------------------------------------------------- check-in
+
+// Records one check-in. `at` is when the student pressed the button (it may be earlier if the phone was offline).
+export async function recordCheckin(env, person, code, atIso, now = new Date()) {
+  const c = String(code || '').toUpperCase().replace(/\s/g, '');
+  if (!/^[A-Z0-9]{6}$/.test(c)) return { ok: false, error: 'Enter the 6-character code shown in class.' };
+  const at = atIso && !Number.isNaN(Date.parse(atIso)) ? new Date(atIso) : now;
+  if (at > new Date(now.getTime() + 2 * 60e3)) return { ok: false, error: 'Your phone clock is ahead. Check the time and try again.' };
+  // Offline check-ins are accepted if they were made while the code was open and arrive within 24 hours.
+  const m = await env.DB.prepare('SELECT m.*, c.code AS course_code FROM meetings m JOIN courses c ON c.id = m.course_id WHERE m.code = ? AND m.opens_at <= ? AND m.closes_at >= ? ORDER BY m.opens_at DESC LIMIT 1')
+    .bind(c, at.toISOString(), at.toISOString()).first();
+  if (!m) return { ok: false, error: 'That code is not open. Check it, or ask your lecturer.' };
+  if (now - new Date(m.closes_at) > 864e5) return { ok: false, error: 'This check-in arrived more than a day late.' };
+  const reg = await env.DB.prepare('SELECT 1 FROM registrations WHERE course_id = ? AND person_id = ? AND account_id = ?').bind(m.course_id, person.id, m.account_id).first();
+  if (!reg) return { ok: false, error: `You are not registered for ${m.course_code}.` };
+  const offline = now - at > 60e3 ? 1 : 0;
+  const r = await env.DB.prepare('INSERT OR IGNORE INTO checkins (meeting_id, person_id, account_id, at, received_at, offline) VALUES (?, ?, ?, ?, ?, ?)')
+    .bind(m.id, person.id, m.account_id, at.toISOString(), now.toISOString(), offline).run();
+  return { ok: true, course: m.course_code, already: r.meta.changes === 0 };
+}
+
+export async function checkin(ctx) {
+  const { env, person, request, url } = ctx;
+  if (!person) return redirect('/login?next=/checkin');
+  if (request.method === 'POST') {
+    const f = await form(request);
+    const r = await recordCheckin(env, person, f.code, f.at);
+    return redirect('/checkin?msg=' + encodeURIComponent(r.ok ? `${r.already ? 'Already checked in' : 'Checked in'} to ${r.course}.` : `Error: ${r.error}`));
+  }
+  return page({ title: 'Check in', person, flash: flash(url), body: html`<h1>Check in to a class</h1>
+    <form class="box" method="post" id="checkin-form"><label>Code shown in class<input name="code" required maxlength="6" autocapitalize="characters" autocomplete="off" style="font-size:24px;letter-spacing:4px"></label>
+    <input type="hidden" name="at"><button>Check in</button></form>
+    <p class="muted" id="queue-note">No data? Press Check in anyway: your phone keeps it and sends it when you are back online today.</p>` });
+}
+
+export async function checkinApi(ctx) {
+  const { env, person, request } = ctx;
+  if (!person) return json({ ok: false, error: 'Sign in again, then your saved check-ins will be sent.' }, 401);
+  let body;
+  try { body = await request.json(); } catch { throw new HttpError(400, 'Bad request'); }
+  return json(await recordCheckin(env, person, body.code, body.at));
+}

@@ -1,0 +1,37 @@
+# Erionka
+
+An open-source academic platform for universities, faculties and departments. Any university, faculty or department can open its own account and keep its own records: semester dates, calendars, courses, timetables with clash checks, and class check-in that works on weak networks.
+
+Licence: [AGPL-3.0](LICENSE). Anyone may run, study, change and share it; anyone who offers a changed copy as a service must publish their changes.
+
+## Pilot status
+
+This is the pilot (build-order modules 1 to 3):
+
+| Module | In the pilot |
+| --- | --- |
+| Foundation | Open accounts (university, faculty, department), join codes, roles scoped to one account, Google sign-in, owner console with verification, 50-student cap for unverified accounts |
+| Calendar | Semester dates chosen by date, events with audiences (everyone, staff, one level, one course), holidays and closures |
+| Courses and attendance | Courses and lecturers, student course registration, weekly timetable with venue, lecturer and level clash checks, check-in codes, offline check-in, attendance rates against 75% |
+
+Next: CA and grading schemes, exams and results, rota, analytics, subscriptions. See [docs/PLAN.md](docs/PLAN.md).
+
+## Try it
+
+With `DEMO_MODE = "1"` (the pilot default), open `/demo` and sign in as the HOD, the administrator, a lecturer or a student of a made-up Computer Science department. Demo people use the reserved `.invalid` email domain and cannot be real accounts. Set `DEMO_MODE = "0"` before any real department's data is added.
+
+## How it runs
+
+- One Cloudflare Worker (`src/index.js`) serves every account and role; one D1 database holds the records, every row tagged with its account.
+- Files (later modules) stay in each account's own Google Drive; the platform stores links only.
+- The app installs on a phone from the browser and keeps check-ins on the phone when there is no connection.
+- Address: the free `workers.dev` address now; a custom subdomain later needs no code change, because sign-in works out the address from each request.
+
+## Develop
+
+```bash
+npm test          # Node 22+, no install needed: tests run the Worker against an in-memory SQLite database
+npx wrangler dev  # local copy at http://localhost:8787 (run the migrations locally first: npm run dev)
+```
+
+Every push to `main` runs the tests and deploys through GitHub Actions. Setup: [docs/SETUP.md](docs/SETUP.md).
