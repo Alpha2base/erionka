@@ -194,3 +194,23 @@ test('new pages stay within the 50-query limit', async () => {
     assert.ok(env.DB.queries <= 50, `${path}: ${env.DB.queries} queries`);
   }
 });
+
+test('course coordinator: added by the HOD, sets semester dates and sees all reports, but cannot manage people', async () => {
+  const { env, req, login } = setup();
+  await login('hod');
+  const add = await req(`${S}/people`, { method: 'POST', as: 'hod', form: { action: 'role', role: 'course_coordinator', email: 'cc@demo.erionka.invalid', name: 'Mrs Ruth Obi' } });
+  assert.doesNotMatch(msg(add), /Error/);
+  const p = await env.DB.prepare("SELECT p.id FROM people p JOIN roles r ON r.person_id = p.id WHERE r.role = 'course_coordinator'").first();
+  assert.ok(p);
+  const { signSession } = await import('../src/auth.js');
+  const cookie = `erionka_session=${await signSession(env, p.id)}`;
+  const get = async (path) => (await worker.fetch(new Request(ORIGIN + S + path, { headers: { cookie }, redirect: 'manual' }), env));
+  const home = await (await get('')).text();
+  assert.match(home, /Semester dates/);
+  assert.equal((await get('/semester')).status, 200);
+  assert.equal((await get('/assessments/9501/marks')).status, 200);
+  const rep = await (await get('/reports')).text();
+  assert.match(rep, /CSC 305/);
+  assert.equal((await get('/people')).status, 403);
+  assert.match(await (await get('/staff')).text(), /Course coordinator/);
+});
