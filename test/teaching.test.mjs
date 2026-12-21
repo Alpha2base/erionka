@@ -226,3 +226,94 @@ test('demo has a course coordinator persona', async () => {
   assert.equal((await req(`${S}/people`, { as: 'coordinator' })).status, 403);
   assert.match((await req('/demo')).text, /Sign in as coordinator/);
 });
+
+test('attendance: typed-code class, register by hand, and corrections on the register', async () => {
+  const { env, req, login } = setup();
+  await login('lecturer', 'student');
+  // Typed code only.
+  const r = await req(`${S}/courses/9203/attendance`, { method: 'POST', as: 'lecturer', form: { mode: 'code', minutes: '10' } });
+  const mid = Number(/meetings\/(\d+)/.exec(r.location)[1]);
+  const m = await env.DB.prepare('SELECT * FROM meetings WHERE id = ?').bind(mid).first();
+  assert.equal(m.mode, 'code');
+  assert.equal(Date.parse(m.closes_at) - Date.parse(m.opens_at), 10 * 60e3);
+  assert.match((await req(`${S}/meetings/${mid}`, { as: 'lecturer' })).text, new RegExp(`class="bigcode">${m.code}<`));
+  await req('/checkin', { method: 'POST', as: 'student', form: { code: m.code } });
+  const k = await env.DB.prepare("SELECT method FROM checkins WHERE meeting_id = ? AND person_id = 'demo-student-1'").bind(mid).first();
+  assert.equal(k.method, 'code');
+  // Students cannot open the register.
+  assert.equal((await req(`${S}/meetings/${mid}`, { as: 'student' })).status, 403);
+  // By hand: a class two hours ago, two students ticked.
+  const when = new Date(Date.now() - 60 * 60e3).toISOString().slice(0, 16); // WAT = UTC+1, so this is two hours ago
+  const h = await req(`${S}/courses/9203/attendance`, { method: 'POST', as: 'lecturer', form: { mode: 'manual', when } });
+  const hid = Number(/meetings\/(\d+)/.exec(h.location)[1]);
+  assert.equal((await env.DB.prepare('SELECT mode FROM meetings WHERE id = ?').bind(hid).first()).mode, 'manual');
+  let s = await req(`${S}/meetings/${hid}`, { method: 'POST', as: 'lecturer', form: { present: ['demo-student-2', 'demo-student-3'] } });
+  assert.match(msg(s), /2 marked present, 0 marked absent/);
+  const rows = (await env.DB.prepare('SELECT person_id, method, marked_by FROM checkins WHERE meeting_id = ? ORDER BY person_id').bind(hid).all()).results;
+  assert.deepEqual(rows.map((x) => `${x.person_id}:${x.method}:${x.marked_by}`), ['demo-student-2:manual:demo-lecturer', 'demo-student-3:manual:demo-lecturer']);
+  // Unticking removes; "everyone present" fills the register.
+  s = await req(`${S}/meetings/${hid}`, { method: 'POST', as: 'lecturer', form: { present: ['demo-student-2'] } });
+  assert.match(msg(s), /0 marked present, 1 marked absent/);
+  await req(`${S}/meetings/${hid}`, { method: 'POST', as: 'lecturer', form: { action: 'all' } });
+  assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM checkins WHERE meeting_id = ?').bind(hid).first()).n, 40);
+  // A lecturer who does not teach the course cannot take its attendance.
+  assert.equal((await req(`${S}/courses/9201/attendance`, { method: 'POST', as: 'lecturer', form: { mode: 'manual' } })).status, 403);
+});
+
+test('courses: C/E/O types, compulsory cannot be dropped, filters', async () => {
+  const { env, req, login } = setup();
+  await login('student', 'hod');
+  assert.match(msg(await req(`${S}/courses`, { method: 'POST', as: 'student', form: { action: 'drop', course_id: '9203' } })), /compulsory/);
+  assert.equal(msg(await req(`${S}/courses`, { method: 'POST', as: 'student', form: { action: 'drop', course_id: '9205' } })), 'Deregistered from CSC 311.');
+  assert.equal(msg(await req(`${S}/courses`, { method: 'POST', as: 'student', form: { action: 'register', course_id: '9205' } })), 'Registered for CSC 311.');
+  const e = await req(`${S}/courses?cat=E`, { as: 'student' });
+  assert.match(e.text, /CSC 311/);
+  assert.doesNotMatch(e.text, /CSC 301/);
+  // The HOD changes a course's type.
+  await req(`${S}/courses/9203`, { method: 'POST', as: 'hod', form: { category: 'E', lecturer_id: 'demo-lecturer' } });
+  assert.equal((await env.DB.prepare('SELECT category FROM courses WHERE id = 9203').first()).category, 'E');
+});
+
+test('analytics tabs, filters and CSV export', async () => {
+  const { req, login } = setup();
+  await login('hod');
+  for (const t of ['', 'students', 'attendance', 'assessments']) {
+    const r = await req(`${S}/reports?tab=${t}&level=300`, { as: 'hod' });
+    assert.equal(r.status, 200, t);
+  }
+  const att = await req(`${S}/reports?tab=attendance`, { as: 'hod' });
+  assert.match(att.text, /How students checked in/);
+  assert.match(att.text, /By hand/);
+  const found = await req(`${S}/reports?tab=students&q=CSC%2F2024%2F007`, { as: 'hod' });
+  assert.match(found.text, /1 student\./);
+  const csv = await req(`${S}/reports?tab=students&format=csv&risk=1`, { as: 'hod' });
+  assert.match(csv.text, /^Matric,Name,Level,Courses,Average total %,Grade,Attendance %,At risk in\r\n/);
+  assert.match(csv.text, /CSC\/2024\/007/);
+});
+
+test('dashboard tiles and Back / Home on inner pages', async () => {
+  const { req, login } = setup();
+  await login('student', 'hod');
+  const st = await req(S, { as: 'student' });
+  assert.match(st.text, /class="tiles"/);
+  assert.match(st.text, /<span class="tl">Attendance<\/span>/);
+  assert.doesNotMatch(st.text, /data-back/);
+  const hod = await req(S, { as: 'hod' });
+  assert.match(hod.text, /<span class="tl">Clashes<\/span>/);
+  const inner = await req(`${S}/courses/9203`, { as: 'hod' });
+  assert.match(inner.text, /href="\/a\/demo-computer-science\/courses" data-back>/);
+  assert.match(inner.text, /href="\/a\/demo-computer-science">&#8962; Home/);
+});
+
+test('new attendance and analytics pages stay within the 50-query limit', async () => {
+  const { env, req, login } = setup();
+  await login('hod', 'lecturer', 'student', 'coordinator');
+  const pages = [['hod', ''], ['student', ''], ['lecturer', ''], ['coordinator', ''], ['hod', '/reports?tab=students'], ['hod', '/reports?tab=attendance'], ['hod', '/reports?tab=assessments'],
+    ['lecturer', '/meetings/9390'], ['student', '/courses?cat=C'], ['hod', '/courses']];
+  for (const [who, path] of pages) {
+    env.DB.queries = 0;
+    const r = await req(S + path, { as: who });
+    assert.equal(r.status, 200, `${who} ${path}`);
+    assert.ok(env.DB.queries <= 50, `${path}: ${env.DB.queries} queries`);
+  }
+});

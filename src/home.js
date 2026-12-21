@@ -169,7 +169,7 @@ export async function recordCheckin(env, person, code, atIso, now = new Date()) 
   const reg = await env.DB.prepare('SELECT 1 FROM registrations WHERE course_id = ? AND person_id = ? AND account_id = ?').bind(m.course_id, person.id, m.account_id).first();
   if (!reg) return { ok: false, error: `You are not registered for ${m.course_code}.` };
   const offline = now - at > 60e3 ? 1 : 0;
-  const r = await env.DB.prepare('INSERT OR IGNORE INTO checkins (meeting_id, person_id, account_id, at, received_at, offline) VALUES (?, ?, ?, ?, ?, ?)')
+  const r = await env.DB.prepare("INSERT OR IGNORE INTO checkins (meeting_id, person_id, account_id, at, received_at, offline, method) VALUES (?, ?, ?, ?, ?, ?, 'code')")
     .bind(m.id, person.id, m.account_id, at.toISOString(), now.toISOString(), offline).run();
   return { ok: true, course: m.course_code, already: r.meta.changes === 0 };
 }

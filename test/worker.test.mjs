@@ -58,7 +58,7 @@ test('HOD sees the overview with the deliberate timetable clash', async () => {
   assert.equal(r.location, '/a/demo-computer-science');
   const o = await req('/a/demo-computer-science', { as: 'hod' });
   assert.equal(o.status, 200);
-  assert.match(o.text, /Timetable clashes<\/div><div class="v bad">1</);
+  assert.match(o.text, /class="tile t-bad" href="\/a\/demo-computer-science\/timetable"[^]*?<span class="tl">Clashes<\/span><b class="tv">1<\/b>/);
   const t = await req('/a/demo-computer-science/timetable', { as: 'hod' });
   assert.match(t.text, /1 clash found/);
   assert.match(t.text, /CSC 305 and CSC 311: Lecture Theatre 2 is booked twice/);

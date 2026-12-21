@@ -15,7 +15,7 @@ export const ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"
 
 // Network first; when offline, fall back to the last copy of the page (so /checkin opens without data).
 export const SERVICE_WORKER = `
-const CACHE = 'erionka-v3';
+const CACHE = 'erionka-v4';
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['/checkin', '/app.js']).catch(() => {}))); self.skipWaiting(); });
 self.addEventListener('activate', (e) => { e.waitUntil(self.clients.claim()); });
 self.addEventListener('fetch', (e) => {
@@ -60,8 +60,14 @@ export const APP_JS = `
   }
   window.addEventListener('online', flush);
   flush();
+  // Back: return to the previous page when it was on this site; otherwise follow the link (up to the section).
+  document.querySelectorAll('a[data-back]').forEach(function (a) {
+    a.addEventListener('click', function (e) {
+      try { if (document.referrer && new URL(document.referrer).origin === location.origin && history.length > 1) { e.preventDefault(); history.back(); } } catch (err) {}
+    });
+  });
   // A select marked data-autosubmit sends its form as soon as it changes (CSP forbids inline onchange).
-  document.querySelectorAll('select[data-autosubmit]').forEach(function (s) {
+  document.querySelectorAll('select[data-autosubmit], input[data-autosubmit]').forEach(function (s) {
     s.addEventListener('change', function () { if (s.form) s.form.submit(); });
   });
   // Timed assessments: count down and hand the answers in when time runs out.

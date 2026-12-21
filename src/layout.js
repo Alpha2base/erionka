@@ -173,6 +173,38 @@ table.marks input{width:100%;min-width:70px}table.marks input.mark{max-width:90p
 .people{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;perspective:1000px}.person{display:flex!important;gap:14px;align-items:flex-start}
 .av{flex:none;width:48px;height:48px;border-radius:16px;display:grid;place-items:center;font-weight:800;color:#fff;background:linear-gradient(135deg,var(--accent),var(--accent2));transform:translateZ(30px);box-shadow:0 10px 20px -8px var(--glow)}
 .contact{margin-top:6px;word-break:break-all}
+/* back and home */
+.pagenav{display:flex;gap:8px;margin:-6px 0 14px}.pagenav .btn{display:inline-flex;align-items:center;gap:6px}
+/* dashboard */
+.dash .hello h1{margin:0 0 2px}.dash .hello p{margin:0 0 14px}
+.sem-progress{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:13px;color:var(--muted);margin:0 0 18px}
+.sem-progress .track{flex:1 1 200px;height:8px;border-radius:99px;background:rgba(127,140,200,.18);overflow:hidden}
+.sem-progress .track i{display:block;height:100%;width:var(--v);border-radius:99px;background:linear-gradient(90deg,var(--accent),var(--accent2));animation:fill 1.2s var(--ease) both}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;perspective:1000px;margin-bottom:22px}
+.tile{position:relative;display:flex;flex-direction:column;gap:2px;min-height:122px;padding:14px;border-radius:18px;text-decoration:none;color:var(--ink);background:var(--card);border:1px solid var(--line);box-shadow:var(--shadow);overflow:hidden;transform-style:preserve-3d;transition:transform .4s var(--ease),box-shadow .3s}
+.tile:hover{box-shadow:var(--lift)}.tile:active{transform:scale(.97)}
+.tile .ti{width:36px;height:36px;border-radius:12px;display:grid;place-items:center;margin-bottom:6px;color:#fff;background:linear-gradient(135deg,var(--accent),var(--accent2));box-shadow:0 8px 16px -8px var(--glow);transform:translateZ(24px)}
+.tile .ti svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.tile .tl{font-size:13px;color:var(--muted);font-weight:600}.tile .tv{font-size:26px;line-height:1.1;letter-spacing:-.02em;transform:translateZ(18px)}.tile small{font-size:12px;color:var(--muted)}
+.tile.t-warn .ti{background:linear-gradient(135deg,#f59e0b,#f97316)}.tile.t-bad .ti{background:linear-gradient(135deg,#ef4444,#db2777)}.tile.t-bad .tv{color:var(--bad)}
+.tile.t-go .ti{background:linear-gradient(135deg,#10b981,#0ea5e9)}.tile.t-go::after{content:"";position:absolute;top:12px;right:12px;width:8px;height:8px;border-radius:50%;background:#10b981;box-shadow:0 0 0 0 rgba(16,185,129,.6);animation:ping 1.6s infinite}
+@media (max-width:520px){.tiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.tile{min-height:110px;padding:12px}.tile .tv{font-size:22px}}
+/* course categories and filters */
+.cat{display:inline-grid;place-items:center;min-width:24px;height:24px;padding:0 6px;border-radius:8px;font-weight:800;font-size:12px;color:#fff}.cat-C{background:#3b5bfd}.cat-E{background:#8b5cf6}.cat-O{background:#0ea5e9}
+.filters{display:flex;gap:10px;flex-wrap:wrap;margin:6px 0 14px}
+/* attendance */
+form.take .how{display:grid;gap:8px}form.take .opt span{display:flex;flex-direction:column}form.take .opt small{color:var(--muted);font-size:13px}
+.codeboard{text-align:center;padding:22px}.bigcode{font:800 clamp(48px,10vw,104px)/1.1 ui-monospace,Menlo,monospace;letter-spacing:.14em;background:linear-gradient(135deg,var(--accent),var(--accent2));-webkit-background-clip:text;background-clip:text;color:transparent;margin:8px 0}
+.register tr.here td{background:rgba(16,185,129,.07)}.tick-big input{width:22px;height:22px;accent-color:var(--good)}
+/* analytics */
+.filter-bar{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;margin:0 0 14px;padding:12px;border-radius:14px;background:var(--card);border:1px solid var(--line)}
+.filter-bar label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted);min-width:0}.filter-bar select,.filter-bar input:not([type=checkbox]){min-width:120px;max-width:260px}
+.filter-bar label.check{flex-direction:row;align-items:center;padding-bottom:8px}
+.kpis{grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}.kpis .v a{color:inherit;text-decoration:none}
+.scatter{width:100%;height:auto}.scatter text{font-size:9px;fill:var(--muted)}.scatter .ax{font-size:10px}.scatter .grid{stroke:var(--line)}.scatter .cut{stroke:#ef4444;stroke-dasharray:4 3;opacity:.6}
+.scatter circle{fill:var(--accent);opacity:.75;transition:r .2s}.scatter circle.risk{fill:#ef4444}.scatter circle:hover{r:6;opacity:1}
+ol.top{margin:0;padding-left:20px;display:grid;gap:8px}ol.top li span.grade{float:right;width:auto;padding:0 8px}
+td.warn{color:#b7791f;font-weight:700}th a{color:inherit;text-decoration:none}th a.on{color:var(--accent)}
 .lite body::before,.lite body::after{animation:none;filter:blur(40px)}.lite main>*{animation:none}.lite .card::after{display:none}
 @media (prefers-reduced-motion:reduce){body::before,body::after,main>*,.core,.orbit,.panel,.hero h1 em,.eyebrow::before{animation:none!important}.reveal{opacity:1;transform:none}.card,[data-tilt]{transition:none}::view-transition-group(*),::view-transition-old(*),::view-transition-new(*){animation:none!important}}
 .qr-card{max-width:440px;margin:24px auto;text-align:center;background:var(--card);border:1px solid var(--line);border-radius:22px;padding:28px 22px;box-shadow:0 20px 50px rgba(20,32,43,.12);animation:rise .6s cubic-bezier(.2,1.2,.4,1)}
@@ -204,13 +236,23 @@ export function page({ title, person, account, access, active = '', body, flash 
 <style>${raw(CSS)}</style></head><body>
 <header><a class="brand" href="/"><i>E</i>Erionka</a>${account ? html`<span>${account.name}${account.institution ? html` <span class="muted">· ${account.institution}</span>` : ''}${account.verified ? '' : html` <span class="tag">unverified</span>`}${account.demo ? html` <span class="tag">demo</span>` : ''}</span>` : ''}
 <span class="who">${person ? html`${person.name} · <a href="/me">My page</a> · <form class="inline" method="post" action="/logout"><button class="quiet" style="padding:2px 8px">Sign out</button></form>` : html`<a href="/login">Sign in</a>`}</span></header>
-<div class="wrap">${nav}<main>${flash ? html`<div class="note ${flash.startsWith('Error') ? 'err' : 'ok'}">${flash}</div>` : ''}${body}</main></div>
+<div class="wrap">${nav}<main>${pagenav(account, person, active, title)}${flash ? html`<div class="note ${flash.startsWith('Error') ? 'err' : 'ok'}">${flash}</div>` : ''}${body}</main></div>
 <script src="/app.js" defer></script></body></html>`.toString(), { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
+}
+
+// Back and Home on every page. Back returns to the previous page when it was on this site (app.js),
+// otherwise it goes up to the section. Home is the account dashboard, or My page outside an account.
+function pagenav(account, person, active, title) {
+  const home = account ? `/a/${account.slug}` : person ? '/me' : '/';
+  if (account && active === '' && title === account.name) return '';
+  if (!account && ['Welcome', 'My page'].includes(title)) return '';
+  const up = account ? `/a/${account.slug}${active}` : home;
+  return html`<div class="pagenav"><a class="btn quiet small" href="${up}" data-back>&larr; Back</a><a class="btn quiet small" href="${home}">&#8962; Home</a></div>`;
 }
 
 function accountNav(account, access, active) {
   const base = `/a/${account.slug}`;
-  const items = [['', 'Overview'], ['/calendar', 'Calendar'], ['/timetable', 'Timetable'], ['/courses', 'Courses'], ['/assessments', 'Assessments']];
+  const items = [['', 'Dashboard'], ['/calendar', 'Calendar'], ['/timetable', 'Timetable'], ['/courses', 'Courses'], ['/assessments', 'Assessments']];
   if (access?.student) items.push(['/attendance', 'Attendance']);
   items.push(['/reports', access?.staff ? 'Reports' : 'My progress'], ['/staff', 'Staff']);
   if (access?.setsDates) items.push(['/semester', 'Semester dates']);

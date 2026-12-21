@@ -105,56 +105,163 @@ export async function reports(ctx) {
   }
 
   if (access.staff) {
-    const ids = await myCourseIds(env, account.id, person.id);
-    const all = access.oversight;
-    const { results: list } = await env.DB.prepare(`SELECT c.id, c.code, c.title, c.level, c.units, p.name AS leader, (SELECT COUNT(*) FROM registrations r WHERE r.course_id = c.id) AS students
-      FROM courses c LEFT JOIN people p ON p.id = c.lecturer_id WHERE c.account_id = ? AND (? IS NULL OR c.semester_id = ?) ORDER BY c.level, c.code`).bind(account.id, sem?.id ?? null, sem?.id ?? null).all();
-    const courses = list.filter((c) => all || ids.teach.has(c.id) || ids.moderate.has(c.id));
-    const pick = Number(url.searchParams.get('course')) || null;
-    const shown = pick ? courses.filter((c) => c.id === pick) : courses;
-    const { totals } = await courseTotals(env, account.id, { courseIds: new Set(shown.map((c) => c.id)) });
-    const att = await attendance(env, account.id);
-    const { results: regs } = await env.DB.prepare(`SELECT r.course_id, r.person_id, p.name, st.matric FROM registrations r JOIN people p ON p.id = r.person_id
-      LEFT JOIN students st ON st.person_id = r.person_id AND st.account_id = r.account_id WHERE r.account_id = ?`).bind(account.id).all();
-    const rows = shown.map((c) => {
-      const studs = regs.filter((r) => r.course_id === c.id);
-      const ts = studs.map((s) => totals.get(c.id)?.get(s.person_id)?.total ?? null);
-      const rates = studs.map((s) => (att.held(c.id) ? pct(att.came(c.id, s.person_id), att.held(c.id)) : null));
-      const risk = studs.map((s, i) => ({ ...s, rate: rates[i], total: ts[i] }))
-        .filter((s) => (s.rate !== null && s.rate < AT_RISK_ATTENDANCE) || (s.total !== null && s.total < PASS));
-      const rs = rates.filter((x) => x !== null);
-      return { c, studs, ts, s: stats(ts), att: rs.length ? Math.round(rs.reduce((a, b) => a + b, 0) / rs.length) : null, risk };
-    });
-    const everyTotal = rows.flatMap((r) => r.ts);
-    const overall = stats(everyTotal);
-    const atRisk = new Map();
-    rows.forEach((r) => r.risk.forEach((s) => atRisk.set(s.person_id, { ...s, courses: [...(atRisk.get(s.person_id)?.courses || []), r.c.code] })));
-    // Per-assessment analytics for the course(s) shown.
-    const { results: perA } = await env.DB.prepare(`SELECT a.id, a.course_id, a.title, a.kind, a.max_score, a.released, COUNT(s.score) AS marked,
-        AVG(s.score * 100.0 / a.max_score) AS mean, MIN(s.score * 100.0 / a.max_score) AS lo, MAX(s.score * 100.0 / a.max_score) AS hi,
-        SUM(CASE WHEN s.score * 100.0 / a.max_score >= ? THEN 1 ELSE 0 END) AS passed
-      FROM assessments a LEFT JOIN submissions s ON s.assessment_id = a.id AND s.score IS NOT NULL WHERE a.account_id = ? GROUP BY a.id ORDER BY a.course_id, a.id`).bind(PASS, account.id).all();
-    const showA = perA.filter((a) => shown.some((c) => c.id === a.course_id));
-    const scope = all ? (account.kind === 'department' ? 'Department' : account.kind === 'faculty' ? 'Faculty' : 'University') : 'My courses';
-    parts.push(html`<h2>${pick ? shown[0]?.code || 'Course' : scope} analytics</h2>
-      <form class="filter" method="get"><label>Course <select name="course" data-autosubmit><option value="">All ${all ? 'courses' : 'my courses'}</option>${courses.map((c) => html`<option value="${c.id}" ${c.id === pick ? 'selected' : ''}>${c.code} · ${c.title}</option>`)}</select></label> <noscript><button class="quiet">Show</button></noscript></form>
-      <div class="cards"><div class="card"><div class="k">Course results</div><div class="v">${overall.n}</div></div>
-        <div class="card"><div class="k">Average total</div><div class="v">${overall.mean === null ? '–' : `${fmt(overall.mean)}%`}</div></div>
-        <div class="card"><div class="k">Pass rate (${PASS}%+)</div><div class="v">${overall.pass === null ? '–' : `${overall.pass}%`}</div></div>
-        <div class="card"><div class="k">Students at risk</div><div class="v ${atRisk.size ? 'bad' : ''}">${atRisk.size}</div></div></div>
-      <div class="grid2"><div class="card"><h3>Grade distribution</h3>${distribution(everyTotal)}</div>
-        <div class="card"><h3>Average attendance by course</h3>${bars(rows.map((r) => ({ label: r.c.code, value: r.att, color: r.att !== null && r.att < AT_RISK_ATTENDANCE ? '#ef4444' : 'var(--accent)' })), { max: 100, suffix: '%', label: 'Attendance' })}</div></div>
-      <h3>By course</h3><table><tr><th>Course</th><th>Leader</th><th>Students</th><th>Marked</th><th>Average</th><th>Median</th><th>Range</th><th>Pass rate</th><th>Attendance</th><th>At risk</th></tr>
-      ${rows.map((r) => html`<tr><td><a href="?course=${r.c.id}">${r.c.code}</a></td><td>${r.c.leader || ''}</td><td>${r.c.students}</td><td>${r.s.n}</td><td>${r.s.mean === null ? '–' : `${fmt(r.s.mean)}%`}</td><td>${fmt(r.s.median)}</td>
-        <td>${r.s.n ? `${fmt(r.s.min)}–${fmt(r.s.max)}` : '–'}</td><td>${r.s.pass === null ? '–' : `${r.s.pass}%`}</td><td class="${r.att !== null && r.att < AT_RISK_ATTENDANCE ? 'bad' : ''}">${r.att === null ? '–' : `${r.att}%`}</td><td class="${r.risk.length ? 'bad' : ''}">${r.risk.length}</td></tr>`)}</table>
-      ${showA.length ? html`<h3>By assessment</h3><table><tr><th>Course</th><th>Assessment</th><th>Marked</th><th>Average</th><th>Lowest</th><th>Highest</th><th>Passed</th><th>Released</th></tr>
-        ${showA.map((a) => html`<tr><td>${shown.find((c) => c.id === a.course_id)?.code}</td><td><a href="/a/${account.slug}/assessments/${a.id}/marks">${a.title}</a> <span class="muted small">${KINDS[a.kind]}</span></td><td>${a.marked}</td>
-        <td>${a.marked ? html`<span class="meter" style="--v:${Math.round(a.mean)}%"></span> ${fmt(a.mean)}%` : '–'}</td><td>${a.marked ? `${fmt(a.lo)}%` : '–'}</td><td>${a.marked ? `${fmt(a.hi)}%` : '–'}</td><td>${a.marked ? `${pct(a.passed, a.marked)}%` : '–'}</td><td>${a.released ? 'Yes' : html`<span class="muted">No</span>`}</td></tr>`)}</table>` : ''}
-      <h3>Students at risk</h3>${atRisk.size ? html`<table><tr><th>Matric</th><th>Name</th><th>Courses</th><th>Why</th></tr>${[...atRisk.values()].slice(0, 200).map((s) => html`<tr><td>${s.matric || ''}</td><td>${s.name}</td><td>${s.courses.join(', ')}</td>
-        <td class="small">${[s.rate !== null && s.rate < AT_RISK_ATTENDANCE ? `attendance ${s.rate}%` : '', s.total !== null && s.total < PASS ? `total ${fmt(s.total)}%` : ''].filter(Boolean).join(' · ')}</td></tr>`)}</table>` : html`<p class="muted">Nobody is below ${AT_RISK_ATTENDANCE}% attendance or ${PASS}% total.</p>`}
-      <p class="muted small">At risk: attendance below ${AT_RISK_ATTENDANCE}% or a course total below ${PASS}%. Totals are so far: out of the assessments marked to date, and include unreleased marks.</p>`);
+    const res = await staffAnalytics(ctx, sem, parts);
+    if (res) return res;
   }
   return view(ctx, 'Reports', '/reports', html`<h1>Reports</h1>${parts}`);
+}
+
+// ---------------------------------------------------------------- staff analytics
+
+const TABS = [['', 'Overview'], ['students', 'Students'], ['attendance', 'Attendance'], ['assessments', 'Assessments']];
+const csvCell = (v) => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`; return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+const avg = (xs) => { const v = xs.filter((x) => x !== null && x !== undefined); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
+
+// Attendance (x) against course total (y), one dot per student and course, with the 75% and 40% lines.
+function scatter(points) {
+  const W = 320, H = 220, P = 30;
+  const X = (v) => P + (v / 100) * (W - P - 8), Y = (v) => H - P - (Math.min(v, 100) / 100) * (H - P - 8);
+  return html`<svg class="scatter" viewBox="0 0 ${W} ${H}" role="img" aria-label="Attendance against course total">
+    ${[0, 25, 50, 75, 100].map((v) => html`<line class="grid" x1="${X(0)}" x2="${X(100)}" y1="${Y(v)}" y2="${Y(v)}"/><text x="${P - 4}" y="${Y(v) + 3}" text-anchor="end">${v}</text><text x="${X(v)}" y="${H - P + 14}" text-anchor="middle">${v}</text>`)}
+    <line class="cut" x1="${X(AT_RISK_ATTENDANCE)}" x2="${X(AT_RISK_ATTENDANCE)}" y1="${Y(0)}" y2="${Y(100)}"/><line class="cut" x1="${X(0)}" x2="${X(100)}" y1="${Y(PASS)}" y2="${Y(PASS)}"/>
+    ${points.map((p) => html`<circle class="${p.att < AT_RISK_ATTENDANCE || p.total < PASS ? 'risk' : ''}" cx="${X(p.att).toFixed(1)}" cy="${Y(p.total).toFixed(1)}" r="4"><title>${p.name} · ${p.code}: attendance ${p.att}%, total ${fmt(p.total)}%</title></circle>`)}
+    <text x="${W / 2}" y="${H - 2}" text-anchor="middle" class="ax">Attendance %</text><text x="10" y="${H / 2}" text-anchor="middle" class="ax" transform="rotate(-90 10 ${H / 2})">Total %</text></svg>`;
+}
+
+async function staffAnalytics(ctx, sem, parts) {
+  const { env, account, access, person, url } = ctx;
+  const P = url.searchParams;
+  const ids = await myCourseIds(env, account.id, person.id);
+  const all = access.oversight;
+  const { results: list } = await env.DB.prepare(`SELECT c.id, c.code, c.title, c.level, c.units, c.category, p.name AS leader, (SELECT COUNT(*) FROM registrations r WHERE r.course_id = c.id) AS students
+    FROM courses c LEFT JOIN people p ON p.id = c.lecturer_id WHERE c.account_id = ? AND (? IS NULL OR c.semester_id = ?) ORDER BY c.level, c.code`).bind(account.id, sem?.id ?? null, sem?.id ?? null).all();
+  const courses = list.filter((c) => all || ids.teach.has(c.id) || ids.moderate.has(c.id));
+
+  // Filters, kept across tabs.
+  const tab = TABS.some(([k]) => k === P.get('tab')) ? P.get('tab') : '';
+  const pick = Number(P.get('course')) || null;
+  const lvl = Number(P.get('level')) || null;
+  const cat = ['C', 'E', 'O'].includes(P.get('cat')) ? P.get('cat') : '';
+  const kind = KINDS[P.get('kind')] ? P.get('kind') : '';
+  const q = (P.get('q') || '').trim().toLowerCase();
+  const riskOnly = P.get('risk') === '1';
+  const sort = ['name', 'matric', 'total', 'att'].includes(P.get('sort')) ? P.get('sort') : 'matric';
+  const shown = courses.filter((c) => (!pick || c.id === pick) && (!lvl || c.level === lvl) && (!cat || c.category === cat));
+  const shownIds = new Set(shown.map((c) => c.id));
+  const link = (changes) => { const u = new URLSearchParams(P); u.delete('msg'); u.delete('format'); for (const [k, v] of Object.entries(changes)) { if (v === '' || v === null) u.delete(k); else u.set(k, v); } const s = u.toString(); return s ? `?${s}` : '?'; };
+
+  const { totals } = await courseTotals(env, account.id, { courseIds: shownIds });
+  const att = await attendance(env, account.id);
+  const { results: regs } = await env.DB.prepare(`SELECT r.course_id, r.person_id, p.name, st.matric, st.level FROM registrations r JOIN people p ON p.id = r.person_id
+    LEFT JOIN students st ON st.person_id = r.person_id AND st.account_id = r.account_id WHERE r.account_id = ?`).bind(account.id).all();
+  const rows = shown.map((c) => {
+    const studs = regs.filter((r) => r.course_id === c.id).map((s) => ({ ...s, total: totals.get(c.id)?.get(s.person_id)?.total ?? null, att: att.held(c.id) ? pct(att.came(c.id, s.person_id), att.held(c.id)) : null }));
+    const risk = studs.filter((s) => (s.att !== null && s.att < AT_RISK_ATTENDANCE) || (s.total !== null && s.total < PASS));
+    const rs = studs.map((s) => s.att).filter((x) => x !== null);
+    return { c, studs, ts: studs.map((s) => s.total), s: stats(studs.map((s) => s.total)), att: rs.length ? Math.round(avg(rs)) : null, risk };
+  });
+  // One row per student across the courses shown.
+  const people = new Map();
+  for (const r of rows) for (const s of r.studs) {
+    const p = people.get(s.person_id) || { id: s.person_id, name: s.name, matric: s.matric, level: s.level, courses: [], totals: [], atts: [], risky: [] };
+    p.courses.push(r.c.code); p.totals.push(s.total); p.atts.push(s.att);
+    if ((s.att !== null && s.att < AT_RISK_ATTENDANCE) || (s.total !== null && s.total < PASS)) p.risky.push(r.c.code);
+    people.set(s.person_id, p);
+  }
+  const students = [...people.values()].map((p) => ({ ...p, total: avg(p.totals), att: avg(p.atts) === null ? null : Math.round(avg(p.atts)) }));
+  const everyTotal = rows.flatMap((r) => r.ts);
+  const overall = stats(everyTotal);
+  const atRisk = students.filter((p) => p.risky.length);
+  const avgAtt = avg(rows.map((r) => r.att));
+
+  // Students tab (also the CSV download).
+  let list2 = students.filter((p) => (!q || `${p.name} ${p.matric || ''}`.toLowerCase().includes(q)) && (!riskOnly || p.risky.length));
+  const cmp = { name: (a, b) => a.name.localeCompare(b.name), matric: (a, b) => String(a.matric || '').localeCompare(String(b.matric || '')),
+    total: (a, b) => (a.total ?? 999) - (b.total ?? 999), att: (a, b) => (a.att ?? 999) - (b.att ?? 999) }[sort];
+  list2 = list2.sort(cmp);
+  if (tab === 'students' && P.get('format') === 'csv') {
+    const lines = [['Matric', 'Name', 'Level', 'Courses', 'Average total %', 'Grade', 'Attendance %', 'At risk in'].map(csvCell).join(',')];
+    for (const p of list2) lines.push([p.matric, p.name, p.level, p.courses.join(' '), p.total === null ? '' : p.total.toFixed(1), p.total === null ? '' : grade(p.total).letter, p.att ?? '', p.risky.join(' ')].map(csvCell).join(','));
+    return new Response(lines.join('\r\n') + '\r\n', { headers: { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="${account.slug}-students.csv"`, 'cache-control': 'no-store' } });
+  }
+
+  const scope = all ? (account.kind === 'department' ? 'Department' : account.kind === 'faculty' ? 'Faculty' : 'University') : 'My courses';
+  const levels = [...new Set(courses.map((c) => c.level))];
+  const filterBar = html`<form class="filter-bar" method="get">${tab ? html`<input type="hidden" name="tab" value="${tab}">` : ''}
+    <label>Course<select name="course" data-autosubmit><option value="">All ${all ? 'courses' : 'my courses'}</option>${courses.map((c) => html`<option value="${c.id}" ${c.id === pick ? 'selected' : ''}>${c.code} · ${c.title}</option>`)}</select></label>
+    <label>Level<select name="level" data-autosubmit><option value="">All</option>${levels.map((l) => html`<option value="${l}" ${l === lvl ? 'selected' : ''}>${l}</option>`)}</select></label>
+    <label>Type<select name="cat" data-autosubmit><option value="">All</option>${[['C', 'Compulsory'], ['E', 'Elective'], ['O', 'Optional']].map(([k, l]) => html`<option value="${k}" ${k === cat ? 'selected' : ''}>${k} · ${l}</option>`)}</select></label>
+    ${tab === 'assessments' ? html`<label>Kind<select name="kind" data-autosubmit><option value="">All</option>${Object.entries(KINDS).map(([k, l]) => html`<option value="${k}" ${k === kind ? 'selected' : ''}>${l}</option>`)}</select></label>` : ''}
+    ${tab === 'students' ? html`<label>Search<input name="q" value="${q}" placeholder="Name or matric"></label><label class="check"><input type="checkbox" name="risk" value="1" ${riskOnly ? 'checked' : ''} data-autosubmit> At risk only</label>` : ''}
+    <button class="quiet small">Apply</button>${pick || lvl || cat || kind || q || riskOnly ? html` <a class="btn quiet small" href="${link({ course: '', level: '', cat: '', kind: '', q: '', risk: '' })}">Clear filters</a>` : ''}</form>`;
+  const tabs = html`<div class="seg tabs" role="tablist">${TABS.map(([k, l]) => html`<a role="tab" aria-selected="${String(tab === k)}" class="${tab === k ? 'on' : ''}" href="${link({ tab: k })}">${l}</a>`)}</div>`;
+  const kpis = html`<div class="cards kpis"><div class="card"><div class="k">Courses</div><div class="v">${shown.length}</div></div>
+    <div class="card"><div class="k">Students</div><div class="v">${students.length}</div></div>
+    <div class="card"><div class="k">Average total</div><div class="v">${overall.mean === null ? '–' : `${fmt(overall.mean)}%`}</div></div>
+    <div class="card"><div class="k">Pass rate (${PASS}%+)</div><div class="v">${overall.pass === null ? '–' : `${overall.pass}%`}</div></div>
+    <div class="card"><div class="k">Attendance</div><div class="v ${avgAtt !== null && avgAtt < AT_RISK_ATTENDANCE ? 'bad' : ''}">${avgAtt === null ? '–' : `${Math.round(avgAtt)}%`}</div></div>
+    <div class="card"><div class="k">At risk</div><div class="v ${atRisk.length ? 'bad' : ''}"><a href="${link({ tab: 'students', risk: '1' })}">${atRisk.length}</a></div></div></div>`;
+  let body;
+
+  if (tab === 'students') {
+    const th = (k, l) => html`<th><a href="${link({ sort: k })}" class="${sort === k ? 'on' : ''}">${l}${sort === k ? ' ↑' : ''}</a></th>`;
+    body = html`<p class="muted small">${list2.length} student${list2.length === 1 ? '' : 's'}. <a href="${link({ format: 'csv' })}">Download as CSV</a> (opens in Excel or Google Sheets).</p>
+      ${list2.length ? html`<table><tr>${th('matric', 'Matric')}${th('name', 'Name')}<th>Level</th><th>Courses</th>${th('total', 'Average total')}<th>Grade</th>${th('att', 'Attendance')}<th>At risk in</th></tr>
+      ${list2.slice(0, 500).map((p) => { const g = p.total === null ? null : grade(p.total); return html`<tr><td>${p.matric || ''}</td><td>${p.name}</td><td>${p.level || ''}</td><td class="small">${p.courses.join(', ')}</td>
+        <td>${p.total === null ? '–' : html`<span class="meter" style="--v:${Math.round(p.total)}%"></span> ${fmt(p.total)}%`}</td><td>${g ? html`<span class="grade g-${g.letter}">${g.letter}</span>` : '–'}</td>
+        <td class="${p.att !== null && p.att < AT_RISK_ATTENDANCE ? 'bad' : ''}">${p.att === null ? '–' : `${p.att}%`}</td><td class="small ${p.risky.length ? 'bad' : ''}">${p.risky.join(', ')}</td></tr>`; })}</table>` : html`<p class="muted">No students match.</p>`}`;
+  } else if (tab === 'attendance') {
+    const { results: meets } = await env.DB.prepare('SELECT m.id, m.course_id, m.opens_at, m.mode, (SELECT COUNT(*) FROM checkins k WHERE k.meeting_id = m.id) AS present FROM meetings m WHERE m.account_id = ? ORDER BY m.opens_at').bind(account.id).all();
+    const { results: how } = await env.DB.prepare(`SELECT m.course_id, COALESCE(k.method, CASE WHEN k.device IS NOT NULL THEN 'scan' ELSE 'code' END) AS method, SUM(k.offline) AS offline, COUNT(*) AS n
+      FROM checkins k JOIN meetings m ON m.id = k.meeting_id WHERE k.account_id = ? GROUP BY m.course_id, 2`).bind(account.id).all();
+    const ms = meets.filter((m) => shownIds.has(m.course_id));
+    const size = new Map(shown.map((c) => [c.id, c.students]));
+    // Weekly trend: average share of the class present, per week of the semester.
+    const start = sem ? Date.parse(sem.lectures_start) : (ms[0] ? Date.parse(ms[0].opens_at) : Date.now());
+    const weeks = new Map();
+    for (const m of ms) { const w = Math.max(1, Math.floor((Date.parse(m.opens_at) - start) / (7 * 864e5)) + 1); const n = size.get(m.course_id) || 0; if (!n) continue; const e = weeks.get(w) || []; e.push((m.present / n) * 100); weeks.set(w, e); }
+    const trend = [...weeks.entries()].sort((a, b) => a[0] - b[0]).map(([w, v]) => ({ label: `Week ${w}`, value: Math.round(avg(v)), color: avg(v) < AT_RISK_ATTENDANCE ? '#ef4444' : 'var(--accent)' }));
+    const byDay = new Map();
+    for (const m of ms) { const n = size.get(m.course_id); if (!n) continue; const d = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date(m.opens_at).getUTCDay()]; const e = byDay.get(d) || []; e.push((m.present / n) * 100); byDay.set(d, e); }
+    const methods = { scan: 0, code: 0, manual: 0 }; let offline = 0;
+    for (const h of how) if (shownIds.has(h.course_id)) { methods[h.method] = (methods[h.method] || 0) + h.n; offline += h.offline || 0; }
+    const lowest = students.filter((p) => p.att !== null).sort((a, b) => a.att - b.att).slice(0, 10);
+    body = html`<div class="grid2"><div class="card"><h3>Attendance by week</h3>${trend.length ? bars(trend, { max: 100, suffix: '%', label: 'Weekly attendance' }) : html`<p class="muted">No classes yet.</p>`}</div>
+      <div class="card"><h3>How students checked in</h3>${bars([{ label: 'Scanned QR', value: methods.scan, color: '#3b5bfd' }, { label: 'Typed code', value: methods.code, color: '#8b5cf6' }, { label: 'By hand', value: methods.manual, color: '#0ea5e9' }, { label: 'Sent offline', value: offline, color: '#f59e0b' }], { label: 'Check-in method' })}</div></div>
+      <div class="grid2"><div class="card"><h3>By course</h3>${bars(rows.map((r) => ({ label: r.c.code, value: r.att, color: r.att !== null && r.att < AT_RISK_ATTENDANCE ? '#ef4444' : 'var(--accent)' })), { max: 100, suffix: '%', label: 'Attendance by course' })}</div>
+      <div class="card"><h3>By day of the week</h3>${byDay.size ? bars(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].filter((d) => byDay.has(d)).map((d) => ({ label: d, value: Math.round(avg(byDay.get(d))) })), { max: 100, suffix: '%', label: 'Attendance by weekday' }) : html`<p class="muted">No classes yet.</p>`}</div></div>
+      <h3>Lowest attendance</h3>${lowest.length ? html`<table><tr><th>Matric</th><th>Name</th><th>Courses</th><th>Attendance</th></tr>${lowest.map((p) => html`<tr><td>${p.matric || ''}</td><td>${p.name}</td><td class="small">${p.courses.join(', ')}</td><td class="${p.att < AT_RISK_ATTENDANCE ? 'bad' : ''}">${p.att}%</td></tr>`)}</table>` : html`<p class="muted">No attendance yet.</p>`}
+      <h3>Recent classes</h3>${ms.length ? html`<table><tr><th>Date</th><th>Course</th><th>How</th><th>Present</th><th></th></tr>${ms.slice(-15).reverse().map((m) => html`<tr><td>${m.opens_at.slice(0, 16).replace('T', ' ')} UTC</td><td>${shown.find((c) => c.id === m.course_id)?.code}</td>
+        <td>${{ qr: 'QR code', code: 'Typed code', manual: 'By hand' }[m.mode] || 'Typed code'}</td><td>${m.present} of ${size.get(m.course_id) || 0}</td><td><a class="btn quiet small" href="/a/${account.slug}/meetings/${m.id}">Register</a></td></tr>`)}</table>` : html`<p class="muted">None yet.</p>`}`;
+  } else if (tab === 'assessments') {
+    const { results: perA } = await env.DB.prepare(`SELECT a.id, a.course_id, a.title, a.kind, a.max_score, a.weight, a.due_at, a.published, a.released, COUNT(s.score) AS marked,
+        SUM(CASE WHEN s.status IN ('submitted', 'marked') THEN 1 ELSE 0 END) AS handed, SUM(CASE WHEN s.status = 'submitted' THEN 1 ELSE 0 END) AS waiting,
+        AVG(s.score * 100.0 / a.max_score) AS mean, MIN(s.score * 100.0 / a.max_score) AS lo, MAX(s.score * 100.0 / a.max_score) AS hi,
+        SUM(CASE WHEN s.score * 100.0 / a.max_score >= ? THEN 1 ELSE 0 END) AS passed
+      FROM assessments a LEFT JOIN submissions s ON s.assessment_id = a.id WHERE a.account_id = ? GROUP BY a.id ORDER BY a.course_id, a.id`).bind(PASS, account.id).all();
+    const showA = perA.filter((a) => shownIds.has(a.course_id) && (!kind || a.kind === kind));
+    const byKind = Object.entries(KINDS).map(([k, l]) => { const xs = showA.filter((a) => a.kind === k && a.marked); return { label: l, value: xs.length ? Math.round(avg(xs.map((a) => a.mean))) : null }; });
+    const size = new Map(shown.map((c) => [c.id, c.students]));
+    body = html`<div class="grid2"><div class="card"><h3>Average mark by kind</h3>${bars(byKind, { max: 100, suffix: '%', label: 'Average by kind' })}</div>
+      <div class="card"><h3>Workload</h3>${bars([{ label: 'Drafts', value: showA.filter((a) => !a.published).length, color: '#94a3b8' }, { label: 'Published', value: showA.filter((a) => a.published && !a.released).length }, { label: 'Released', value: showA.filter((a) => a.released).length, color: '#10b981' }, { label: 'Awaiting marks', value: showA.reduce((n, a) => n + (a.waiting || 0), 0), color: '#f59e0b' }], { label: 'Assessment status' })}</div></div>
+      ${showA.length ? html`<table><tr><th>Course</th><th>Assessment</th><th>Due</th><th>Handed in</th><th>To mark</th><th>Average</th><th>Range</th><th>Passed</th><th>Released</th></tr>
+        ${showA.map((a) => html`<tr><td>${shown.find((c) => c.id === a.course_id)?.code}</td><td><a href="/a/${account.slug}/assessments/${a.id}/marks">${a.title}</a> <span class="muted small">${KINDS[a.kind]} · ${a.weight}%</span></td>
+        <td class="small">${a.due_at ? fmtDate(a.due_at.slice(0, 10)) : '–'}</td><td>${a.handed || a.marked} of ${size.get(a.course_id) || 0}</td><td class="${a.waiting ? 'warn' : ''}">${a.waiting || 0}</td>
+        <td>${a.marked ? html`<span class="meter" style="--v:${Math.round(a.mean)}%"></span> ${fmt(a.mean)}%` : '–'}</td><td>${a.marked ? `${fmt(a.lo)}–${fmt(a.hi)}%` : '–'}</td><td>${a.marked ? `${pct(a.passed, a.marked)}%` : '–'}</td><td>${a.released ? 'Yes' : html`<span class="muted">No</span>`}</td></tr>`)}</table>` : html`<p class="muted">No assessments match.</p>`}`;
+  } else {
+    const points = rows.flatMap((r) => r.studs.filter((s) => s.att !== null && s.total !== null).map((s) => ({ ...s, code: r.c.code })));
+    const top = students.filter((p) => p.total !== null).sort((a, b) => b.total - a.total).slice(0, 5);
+    body = html`<div class="grid2"><div class="card"><h3>Grade distribution</h3>${distribution(everyTotal)}</div>
+        <div class="card"><h3>Attendance and results</h3>${points.length ? scatter(points) : html`<p class="muted">Needs attendance and marks.</p>`}<p class="muted small">Each dot is a student in a course. Red dots are below ${AT_RISK_ATTENDANCE}% attendance or ${PASS}% total.</p></div></div>
+      <div class="grid2"><div class="card"><h3>Pass rate by course</h3>${bars(rows.map((r) => ({ label: r.c.code, value: r.s.pass, color: r.s.pass !== null && r.s.pass < 50 ? '#ef4444' : '#10b981' })), { max: 100, suffix: '%', label: 'Pass rate' })}</div>
+        <div class="card"><h3>Top students</h3>${top.length ? html`<ol class="top">${top.map((p) => html`<li><b>${p.name}</b> <span class="muted small">${p.matric || ''}</span><span class="grade g-${grade(p.total).letter}">${fmt(p.total)}%</span></li>`)}</ol>` : html`<p class="muted">No marks yet.</p>`}</div></div>
+      <h3>By course</h3><table><tr><th>Course</th><th>Type</th><th>Leader</th><th>Students</th><th>Marked</th><th>Average</th><th>Median</th><th>Range</th><th>Pass rate</th><th>Attendance</th><th>At risk</th></tr>
+      ${rows.map((r) => html`<tr><td><a href="${link({ course: r.c.id })}">${r.c.code}</a></td><td><span class="cat cat-${r.c.category}">${r.c.category}</span></td><td>${r.c.leader || ''}</td><td>${r.c.students}</td><td>${r.s.n}</td><td>${r.s.mean === null ? '–' : `${fmt(r.s.mean)}%`}</td><td>${fmt(r.s.median)}</td>
+        <td>${r.s.n ? `${fmt(r.s.min)}–${fmt(r.s.max)}` : '–'}</td><td>${r.s.pass === null ? '–' : `${r.s.pass}%`}</td><td class="${r.att !== null && r.att < AT_RISK_ATTENDANCE ? 'bad' : ''}">${r.att === null ? '–' : `${r.att}%`}</td><td class="${r.risk.length ? 'bad' : ''}">${r.risk.length ? html`<a href="${link({ tab: 'students', risk: '1', course: r.c.id })}">${r.risk.length}</a>` : 0}</td></tr>`)}</table>`;
+  }
+  parts.push(html`<h2>${pick ? shown[0]?.code || 'Course' : scope} analytics</h2>${tabs}${filterBar}${kpis}${body}
+    <p class="muted small">At risk: attendance below ${AT_RISK_ATTENDANCE}% or a course total below ${PASS}%. Totals are so far: out of the assessments marked to date, and include unreleased marks.</p>`);
+  return null;
 }
 
 // ---------------------------------------------------------------- student attendance

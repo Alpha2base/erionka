@@ -180,6 +180,28 @@ export function demoExtrasSql(now = nowIso()) {
   ];
 }
 
+// Course types (C, E, O), how check-ins were made, and one class marked by hand. Marker: meeting 9390.
+export function demoAttendanceSql(now = nowIso()) {
+  const A = DEMO_ACCOUNT;
+  const at = new Date(Date.now() - 2 * 864e5); at.setUTCHours(13, 0, 0, 0);
+  const iso = at.toISOString();
+  const present = [];
+  for (let i = 1; i <= 40; i++) if (i % 6 !== 0) present.push([9390, i === 1 ? PERSONAS.student.id : `demo-student-${i}`, A, iso, iso, 0, 'manual', 'demo-lecturer']);
+  return [
+    `UPDATE courses SET category = 'E' WHERE account_id = ${lit(A)} AND id IN (9205, 9206)`,
+    `UPDATE courses SET category = 'O' WHERE account_id = ${lit(A)} AND id = 9201`,
+    `UPDATE checkins SET method = CASE WHEN offline = 1 THEN 'code' WHEN (meeting_id + length(person_id)) % 4 = 0 THEN 'code' ELSE 'scan' END WHERE account_id = ${lit(A)} AND method IS NULL`,
+    `INSERT INTO meetings (id, account_id, course_id, code, opens_at, closes_at, created_by, created_at, mode) VALUES (9390, ${lit(A)}, 9204, '-', ${lit(iso)}, ${lit(iso)}, 'demo-lecturer', ${lit(now)}, 'manual')`,
+    ...inserts('checkins', ['meeting_id', 'person_id', 'account_id', 'at', 'received_at', 'offline', 'method', 'marked_by'], present),
+  ];
+}
+
+async function ensureDemoAttendance(env) {
+  if (await env.DB.prepare('SELECT 1 FROM meetings WHERE id = 9390').first()) return;
+  try { await env.DB.batch(demoAttendanceSql().map((sql) => env.DB.prepare(sql))); }
+  catch (e) { if (!(await env.DB.prepare('SELECT 1 FROM meetings WHERE id = 9390').first())) throw e; }
+}
+
 // The course coordinator came after the first demo databases were seeded: add them where missing.
 async function ensureCoordinator(env) {
   const c = PERSONAS.coordinator;
@@ -217,6 +239,7 @@ export async function demoSignIn(ctx) {
   await ensureDemo(env);
   await ensureDemoExtras(env);
   await ensureCoordinator(env);
+  await ensureDemoAttendance(env);
   let id;
   if (as === 'newstudent') {
     // A fresh demo person with no department yet, to try first-scan registration.

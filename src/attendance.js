@@ -1,0 +1,122 @@
+// Taking attendance for one class. The lecturer picks how:
+//   - QR: the rotating code on the projector (qr.js), with a typed code as fallback;
+//   - typed code only: a 6-character code shown on screen, typed at /checkin;
+//   - by hand: a register the lecturer ticks.
+// Every class, however it was taken, has a register page where the lecturer can mark students present or absent by hand.
+
+import { openQr } from './qr.js';
+import { html, form, redirect, nowIso, shortCode, fmtDate, HttpError } from './util.js';
+import { page } from './layout.js';
+import { audit } from './data.js';
+import { courseRights } from './teaching.js';
+
+const need = (ok, msg = 'You do not have access to this page.') => { if (!ok) throw new HttpError(403, msg); };
+const go = (ctx, path, msg) => redirect(`/a/${ctx.account.slug}${path}${msg ? `?msg=${encodeURIComponent(msg)}` : ''}`);
+export const METHODS = { scan: 'Scanned QR', code: 'Typed code', manual: 'Marked by hand' };
+export const MODES = { qr: 'QR code', code: 'Typed code', manual: 'Register by hand' };
+const DURATIONS = [5, 10, 15, 20, 30, 45, 60];
+
+async function courseFor(ctx, courseId) {
+  const c = await ctx.env.DB.prepare('SELECT * FROM courses WHERE id = ? AND account_id = ?').bind(courseId, ctx.account.id).first();
+  if (!c) throw new HttpError(404, 'Course not found.');
+  need((await courseRights(ctx, c)).teach, 'Only the course’s lecturers can take attendance.');
+  return c;
+}
+
+// The "Take attendance" form shown on a course page.
+export function takeForm(account, course) {
+  const local = new Date(Date.now() + 60 * 60e3).toISOString().slice(0, 16); // West Africa Time (UTC+1) by default
+  return html`<form class="box wide take" method="post" action="/a/${account.slug}/courses/${course.id}/attendance">
+    <fieldset class="how"><legend>How do students check in?</legend>
+      <label class="opt"><input type="radio" name="mode" value="qr" checked> <span><b>Scan the QR code</b><small>A moving code on the projector; a typed code is shown too, for phones without a camera.</small></span></label>
+      <label class="opt"><input type="radio" name="mode" value="code"> <span><b>Type a code</b><small>A 6-character code on screen; students type it at the check-in page.</small></span></label>
+      <label class="opt"><input type="radio" name="mode" value="manual"> <span><b>Mark by hand</b><small>Tick names on a register. Works with no phones and no internet in the hall.</small></span></label>
+    </fieldset>
+    <div class="row"><label>Open for (QR or code)<select name="minutes">${DURATIONS.map((m) => html`<option value="${m}" ${m === 15 ? 'selected' : ''}>${m} minutes</option>`)}</select></label>
+      <label>Class date and time (by hand, WAT)<input type="datetime-local" name="when" value="${local}"></label></div>
+    <button>Start</button></form>`;
+}
+
+export async function takeAttendance(ctx, courseId) {
+  const { env, account, person, request } = ctx;
+  const c = await courseFor(ctx, courseId);
+  const f = await form(request);
+  const minutes = DURATIONS.includes(Number(f.minutes)) ? Number(f.minutes) : 15;
+  if (f.mode === 'manual') {
+    // datetime-local is in West Africa Time (UTC+1).
+    const t = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(f.when || '') ? new Date(Date.parse(f.when + ':00Z') - 60 * 60e3) : new Date();
+    if (Number.isNaN(t.getTime()) || t > new Date(Date.now() + 864e5)) return go(ctx, `/courses/${c.id}`, 'Error: choose the date and time of the class.');
+    const at = t.toISOString();
+    const r = await env.DB.prepare("INSERT INTO meetings (account_id, course_id, code, opens_at, closes_at, created_by, created_at, mode) VALUES (?, ?, '-', ?, ?, ?, ?, 'manual')")
+      .bind(account.id, c.id, at, at, person.id, nowIso()).run();
+    return go(ctx, `/meetings/${r.meta.last_row_id}`, 'Register opened. Tick the students who are present, then save.');
+  }
+  if (f.mode === 'code') {
+    const now = new Date();
+    let code = shortCode();
+    for (let i = 0; i < 5 && (await env.DB.prepare('SELECT 1 FROM meetings WHERE code = ? AND closes_at > ?').bind(code, now.toISOString()).first()); i++) code = shortCode();
+    const r = await env.DB.prepare("INSERT INTO meetings (account_id, course_id, code, opens_at, closes_at, created_by, created_at, mode) VALUES (?, ?, ?, ?, ?, ?, ?, 'code')")
+      .bind(account.id, c.id, code, now.toISOString(), new Date(now.getTime() + minutes * 60e3).toISOString(), person.id, now.toISOString()).run();
+    return go(ctx, `/meetings/${r.meta.last_row_id}`);
+  }
+  return openQr(ctx, c, minutes);
+}
+
+// The register for one class: who is present and how, with marking by hand.
+export async function register(ctx, mid) {
+  const { env, account, person, request, url } = ctx;
+  const m = await env.DB.prepare('SELECT m.*, c.code AS course_code, c.title AS course_title FROM meetings m JOIN courses c ON c.id = m.course_id WHERE m.id = ? AND m.account_id = ?').bind(mid, account.id).first();
+  if (!m) throw new HttpError(404, 'Class not found.');
+  const rights = await courseRights(ctx, { id: m.course_id });
+  need(rights.view || ctx.access.oversight, 'Only the course’s lecturers and moderators can see this register.');
+  const { results: list } = await env.DB.prepare(`SELECT p.id, p.name, st.matric, k.at, k.method, k.offline, k.device, mb.name AS marked_by_name
+    FROM registrations r JOIN people p ON p.id = r.person_id LEFT JOIN students st ON st.person_id = p.id AND st.account_id = r.account_id
+    LEFT JOIN checkins k ON k.meeting_id = ? AND k.person_id = p.id LEFT JOIN people mb ON mb.id = k.marked_by
+    WHERE r.course_id = ? AND r.account_id = ? ORDER BY st.matric, p.name`).bind(m.id, m.course_id, account.id).all();
+
+  if (request.method === 'POST') {
+    need(rights.teach, 'Only the course’s lecturers can change the register.');
+    const fd = await request.formData();
+    const all = fd.get('action') === 'all';
+    const want = new Set(all ? list.map((s) => s.id) : fd.getAll('present').map(String));
+    const now = nowIso();
+    const add = list.filter((s) => want.has(s.id) && !s.at);
+    const remove = all ? [] : list.filter((s) => !want.has(s.id) && s.at);
+    if (add.length || remove.length) {
+      await env.DB.batch([
+        ...add.map((s) => env.DB.prepare("INSERT OR IGNORE INTO checkins (meeting_id, person_id, account_id, at, received_at, offline, method, marked_by) VALUES (?, ?, ?, ?, ?, 0, 'manual', ?)")
+          .bind(m.id, s.id, account.id, m.mode === 'manual' ? m.opens_at : now, now, person.id)),
+        ...remove.map((s) => env.DB.prepare('DELETE FROM checkins WHERE meeting_id = ? AND person_id = ?').bind(m.id, s.id)),
+      ]);
+      await audit(env, account.id, person.id, 'register.edit', `meeting ${m.id}: +${add.length} -${remove.length}`);
+    }
+    return go(ctx, `/meetings/${m.id}`, `Register saved: ${add.length} marked present, ${remove.length} marked absent.`);
+  }
+
+  const now = nowIso();
+  const open = m.mode !== 'manual' && m.opens_at <= now && m.closes_at > now;
+  const present = list.filter((s) => s.at).length;
+  const how = (s) => s.method ? METHODS[s.method] : s.device ? METHODS.scan : s.at ? METHODS.code : '';
+  const q = (url.searchParams.get('q') || '').trim().toLowerCase();
+  const shown = q ? list.filter((s) => `${s.name} ${s.matric || ''}`.toLowerCase().includes(q)) : list;
+  const host = new URL(request.url).host;
+  const body = html`<p class="crumbs"><a href="/a/${account.slug}/courses/${m.course_id}">${m.course_code}</a> › Register</p>
+    <div class="cal-bar"><h1>${m.course_code} · ${fmtDate(m.opens_at.slice(0, 10))} ${m.opens_at.slice(11, 16)} UTC</h1>
+      <span class="tag">${MODES[m.mode] || 'Typed code'}</span></div>
+    ${open && m.mode === 'code' ? html`<div class="card codeboard"><div class="k">Go to <b>${host}/checkin</b> and type</div><div class="bigcode">${m.code}</div>
+      <div class="k">Open until ${m.closes_at.slice(11, 16)} UTC. Reload this page to see who has checked in.</div></div>` : ''}
+    ${open && m.mode === 'qr' ? html`<p><a class="btn" href="/a/${account.slug}/meetings/${m.id}/live">Show the QR code on the projector</a></p>` : ''}
+    <div class="cards"><div class="card"><div class="k">Present</div><div class="v">${present}</div><div class="k">of ${list.length} registered</div></div>
+      <div class="card"><div class="k">Rate</div><div class="v">${list.length ? Math.round((present / list.length) * 100) : 0}%</div></div>
+      <div class="card"><div class="k">Marked by hand</div><div class="v">${list.filter((s) => s.method === 'manual').length}</div></div></div>
+    <form class="filter" method="get"><label>Find a student <input name="q" value="${q}" placeholder="Name or matric"></label> <button class="quiet">Find</button>${q ? html` <a class="btn quiet" href="?">Clear</a>` : ''}</form>
+    ${rights.teach ? html`<form method="post" class="inline"><input type="hidden" name="action" value="all"><button class="quiet">Mark everyone present</button></form>` : ''}
+    <form method="post" class="register">
+    <table><tr><th>Present</th><th>Matric</th><th>Name</th><th>How</th><th>Time</th></tr>
+    ${shown.map((s) => html`<tr class="${s.at ? 'here' : ''}"><td><label class="tick-big"><input type="checkbox" name="present" value="${s.id}" ${s.at ? 'checked' : ''} ${rights.teach ? '' : 'disabled'} aria-label="${s.name} present"></label></td>
+      <td>${s.matric || ''}</td><td>${s.name}</td><td class="small">${how(s)}${s.marked_by_name ? html` <span class="muted">(${s.marked_by_name})</span>` : ''}${s.offline ? html` <span class="tag">offline</span>` : ''}</td>
+      <td class="small">${s.at ? `${s.at.slice(11, 16)} UTC` : html`<span class="muted">absent</span>`}</td></tr>`)}</table>
+    ${q ? html`${list.filter((s) => !shown.includes(s) && s.at).map((s) => html`<input type="hidden" name="present" value="${s.id}">`)}` : ''}
+    ${rights.teach ? html`<p><button>Save register</button></p><p class="muted small">Unticking a student removes their check-in, even a scanned one. Every change is recorded.</p>` : ''}</form>`;
+  return page({ title: `${m.course_code} register`, person: ctx.person, account, access: ctx.access, active: '/courses', body, flash: url.searchParams.get('msg') || '' });
+}
