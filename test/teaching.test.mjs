@@ -1,0 +1,196 @@
+// Teaching features: one-save timetable, course teams, assessments end to end, reports, the staff
+// directory's privacy rule, the calendar views and the query budget on the new pages.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import worker from '../src/index.js';
+import { makeD1 } from './d1-shim.mjs';
+import { embedUrl, markOne } from '../src/teaching.js';
+
+const ORIGIN = 'https://erionka.example.workers.dev';
+const S = '/a/demo-computer-science';
+
+function setup() {
+  const env = { DB: makeD1(), DEMO_MODE: '1', OWNER_EMAILS: 'owner@example.com' };
+  const jar = {};
+  async function req(path, { method = 'GET', as, form } = {}) {
+    const h = new Headers();
+    if (as) h.set('cookie', `erionka_session=${jar[as]}`);
+    if (method === 'POST') h.set('origin', ORIGIN);
+    let body;
+    if (form) { body = new URLSearchParams(); for (const [k, v] of Object.entries(form)) for (const x of [].concat(v)) body.append(k, x); }
+    const res = await worker.fetch(new Request(ORIGIN + path, { method, headers: h, body, redirect: 'manual' }), env);
+    return { status: res.status, text: await res.text(), location: res.headers.get('location') };
+  }
+  async function login(...who) {
+    for (const w of who) {
+      const res = await worker.fetch(new Request(ORIGIN + '/auth/demo', { method: 'POST', headers: { origin: ORIGIN }, body: new URLSearchParams({ as: w }), redirect: 'manual' }), env);
+      jar[w] = /erionka_session=([^;]+)/.exec(res.headers.get('set-cookie'))[1];
+    }
+  }
+  return { env, req, login };
+}
+const msg = (r) => decodeURIComponent(new URL(r.location, ORIGIN).searchParams.get('msg') || '');
+const day = (offset) => new Date(Date.now() + offset * 864e5).toISOString().slice(0, 10);
+
+test('timetable: lecturer, date, time, new venue and seats are saved in one go', async () => {
+  const { env, req, login } = setup();
+  await login('hod');
+  const r = await req(`${S}/timetable`, { method: 'POST', as: 'hod', form: { course_id: '9201', lecturer_id: 'demo-lecturer', on_date: day(12), start: '15:00', end: '16:30', new_venue: 'Seminar Room 4', seats: '30' } });
+  assert.equal(r.status, 303);
+  assert.doesNotMatch(msg(r), /Error/);
+  const slot = await env.DB.prepare("SELECT s.*, v.name, v.capacity FROM slots s JOIN venues v ON v.id = s.venue_id WHERE v.name = 'Seminar Room 4'").first();
+  assert.equal(slot.on_date, day(12));
+  assert.equal(slot.lecturer_id, 'demo-lecturer');
+  assert.equal(slot.seats, 30);
+  assert.equal(slot.capacity, 30);
+  assert.equal(slot.start_min, 900);
+  // The one-off class shows on that day's calendar, and not on the same weekday a week later.
+  const on = await req(`${S}/calendar?view=day&date=${day(12)}`, { as: 'hod' });
+  assert.match(on.text, /Seminar Room 4/);
+  const later = await req(`${S}/calendar?view=day&date=${day(19)}`, { as: 'hod' });
+  assert.doesNotMatch(later.text, /Seminar Room 4/);
+});
+
+test('calendar has month, week and day views', async () => {
+  const { req, login } = setup();
+  await login('student');
+  for (const v of ['month', 'week', 'day']) {
+    const r = await req(`${S}/calendar?view=${v}`, { as: 'student' });
+    assert.equal(r.status, 200, v);
+    assert.match(r.text, new RegExp(`aria-selected="true" class="on" href="[^"]*view=${v}`));
+  }
+  const week = await req(`${S}/calendar?view=week`, { as: 'student' });
+  assert.match(week.text, /CSC 301/);
+});
+
+test('course team: HOD sets lecturers and moderators; a moderator can view but not edit assessments', async () => {
+  const { env, req, login } = setup();
+  await login('hod', 'lecturer', 'student');
+  const r = await req(`${S}/courses/9206`, { method: 'POST', as: 'hod', form: { lecturer_id: 'demo-hod', lecturers: ['demo-lecturer-2'], moderators: ['demo-lecturer'] } });
+  assert.equal(msg(r), 'Teaching team saved.');
+  const rows = (await env.DB.prepare('SELECT person_id, role FROM course_staff WHERE course_id = 9206 ORDER BY role').all()).results;
+  assert.deepEqual(rows.map((x) => `${x.person_id}:${x.role}`), ['demo-lecturer-2:lecturer', 'demo-lecturer:moderator']);
+  // The lecturer is not the module leader of 9206, so cannot change its team.
+  assert.equal((await req(`${S}/courses/9206`, { method: 'POST', as: 'lecturer', form: { lecturers: ['demo-lecturer'] } })).status, 403);
+  // demo-lecturer moderates CSC 305 (9204) in the demo: can read the marks but not change the assessment.
+  assert.equal((await req(`${S}/assessments/9505/marks`, { as: 'lecturer' })).status, 200);
+  assert.equal((await req(`${S}/assessments/9505`, { method: 'POST', as: 'lecturer', form: { action: 'unpublish' } })).status, 403);
+  // Students cannot open the mark sheet.
+  assert.equal((await req(`${S}/assessments/9501/marks`, { as: 'student' })).status, 403);
+});
+
+test('quiz end to end: build, publish, take, mark automatically, release, see in My progress', async () => {
+  const { env, req, login } = setup();
+  await login('lecturer', 'student');
+  const made = await req(`${S}/assessments`, { method: 'POST', as: 'lecturer', form: { course_id: '9203', kind: 'quiz', title: 'Pop quiz' } });
+  const id = Number(/assessments\/(\d+)/.exec(made.location)[1]);
+  const A = `${S}/assessments/${id}`;
+  await req(A, { method: 'POST', as: 'lecturer', form: { action: 'settings', title: 'Pop quiz', kind: 'quiz', mode: 'online', max_score: '10', weight: '5', time_limit_min: '5' } });
+  const bad = await req(A, { method: 'POST', as: 'lecturer', form: { action: 'question', type: 'choice', prompt: 'Pick', options: 'a\nb', answer: 'c', points: '1' } });
+  assert.match(msg(bad), /must be one of the choices/);
+  await req(A, { method: 'POST', as: 'lecturer', form: { action: 'question', type: 'choice', prompt: 'Which is a kernel?', options: 'Linux\nExcel', answer: 'Linux', points: '2', required: '1' } });
+  await req(A, { method: 'POST', as: 'lecturer', form: { action: 'question', type: 'number', prompt: 'Half of 9?', answer: '4.5±0.1', points: '2', required: '1' } });
+  const qs = (await env.DB.prepare('SELECT id FROM questions WHERE assessment_id = ? ORDER BY position').bind(id).all()).results.map((q) => q.id);
+  assert.equal(qs.length, 2);
+  // Not published yet: the student cannot see it.
+  assert.equal((await req(A, { as: 'student' })).status, 403);
+  await req(A, { method: 'POST', as: 'lecturer', form: { action: 'publish' } });
+  assert.match((await req(A, { as: 'student' })).text, /Start/);
+  // Submitting before starting is refused; a missing required answer is refused.
+  assert.match(msg(await req(A, { method: 'POST', as: 'student', form: { action: 'submit' } })), /Start first/);
+  await req(A, { method: 'POST', as: 'student', form: { action: 'start' } });
+  assert.match((await req(A, { as: 'student' })).text, /id="countdown"/);
+  assert.match(msg(await req(A, { method: 'POST', as: 'student', form: { action: 'submit', [`q${qs[0]}`]: 'Linux' } })), /answer every required question/);
+  await req(A, { method: 'POST', as: 'student', form: { action: 'submit', [`q${qs[0]}`]: 'linux', [`q${qs[1]}`]: '4.55' } });
+  const sub = await env.DB.prepare('SELECT * FROM submissions WHERE assessment_id = ? AND person_id = ?').bind(id, 'demo-student-1').first();
+  assert.equal(sub.status, 'marked');
+  assert.equal(sub.score, 10);
+  assert.match(msg(await req(A, { method: 'POST', as: 'student', form: { action: 'submit' } })), /already handed this in/);
+  // Not released: the mark is hidden from the student's progress page.
+  assert.doesNotMatch((await req(`${S}/reports`, { as: 'student' })).text, /Pop quiz/);
+  await req(A, { method: 'POST', as: 'lecturer', form: { action: 'release' } });
+  const mine = await req(`${S}/reports`, { as: 'student' });
+  assert.match(mine.text, /Pop quiz/);
+  assert.match(mine.text, /10 \/ 10/);
+});
+
+test('mark sheet accepts pasted "matric, mark" lines', async () => {
+  const { env, req, login } = setup();
+  await login('lecturer');
+  const r = await req(`${S}/assessments/9504/marks`, { method: 'POST', as: 'lecturer', form: { paste: 'matric, mark\nCSC/2024/002, 55\nCSC/2024/003\t61.5\nNOPE/1, 20' } });
+  assert.equal(r.status, 303);
+  const got = (await env.DB.prepare("SELECT person_id, score FROM submissions WHERE assessment_id = 9504 ORDER BY person_id").all()).results;
+  assert.deepEqual(got.map((x) => `${x.person_id}=${x.score}`), ['demo-student-2=55', 'demo-student-3=61.5']);
+});
+
+test('assignment: student hands in a link once', async () => {
+  const { env, req, login } = setup();
+  await login('student');
+  const A = `${S}/assessments/9503`;
+  assert.match(msg(await req(A, { method: 'POST', as: 'student', form: { action: 'upload', link: 'javascript:alert(1)' } })), /full link/);
+  assert.equal(msg(await req(A, { method: 'POST', as: 'student', form: { action: 'upload', link: 'https://drive.google.com/file/d/abc/view' } })), 'Handed in.');
+  const s = await env.DB.prepare("SELECT status, link FROM submissions WHERE assessment_id = 9503 AND person_id = 'demo-student-1'").first();
+  assert.equal(s.status, 'submitted');
+});
+
+test('staff directory: staff see phone and email, students see names only', async () => {
+  const { req, login } = setup();
+  await login('lecturer', 'student');
+  const staffView = await req(`${S}/staff`, { as: 'lecturer' });
+  assert.match(staffView.text, /\+234 803 000 0001/);
+  assert.match(staffView.text, /hod@demo\.erionka\.invalid/);
+  const studentView = await req(`${S}/staff`, { as: 'student' });
+  assert.equal(studentView.status, 200);
+  assert.match(studentView.text, /Dr Ada Okoro/);
+  assert.doesNotMatch(studentView.text, /\+234/);
+  assert.doesNotMatch(studentView.text, /@demo\.erionka\.invalid/);
+});
+
+test('reports: totals count only marked assessments; students see attendance', async () => {
+  const { req, login } = setup();
+  await login('hod', 'student');
+  const r = await req(`${S}/reports?course=9203`, { as: 'hod' });
+  assert.equal(r.status, 200);
+  assert.match(r.text, /Grade distribution/);
+  const att = await req(`${S}/attendance`, { as: 'student' });
+  assert.match(att.text, /class="ring"/);
+  assert.equal((await req(`${S}/attendance`, { as: 'hod' })).status, 403);
+});
+
+test('materials: embeds are limited to known sites', async () => {
+  const { req, login } = setup();
+  await login('lecturer');
+  const bad = await req(`${S}/courses/9203/materials`, { method: 'POST', as: 'lecturer', form: { action: 'add', kind: 'embed', title: 'x', url: 'https://evil.example/page' } });
+  assert.match(msg(bad), /cannot be embedded/);
+  const ok = await req(`${S}/courses/9203/materials`, { method: 'POST', as: 'lecturer', form: { action: 'add', kind: 'embed', title: 'Lecture video', url: 'https://youtu.be/dQw4w9WgXcQ' } });
+  assert.equal(msg(ok), 'Material added.');
+  assert.match((await req(`${S}/courses/9203`, { as: 'lecturer' })).text, /youtube-nocookie\.com\/embed\/dQw4w9WgXcQ/);
+});
+
+test('embedUrl and automatic marking rules', () => {
+  assert.equal(embedUrl('https://www.youtube.com/watch?v=dQw4w9WgXcQ'), 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ');
+  assert.match(embedUrl('https://docs.google.com/forms/d/e/abc/viewform'), /embedded=true/);
+  assert.equal(embedUrl('https://example.com/'), null);
+  assert.equal(embedUrl('http://www.youtube.com/watch?v=dQw4w9WgXcQ') === null || embedUrl('http://www.youtube.com/watch?v=dQw4w9WgXcQ').startsWith('https://'), true);
+  const q = (type, answer, points = 1) => ({ type, answer: JSON.stringify(answer), points });
+  assert.equal(markOne(q('checkbox', ['a', 'b']), ['b', 'a']), 1);
+  assert.equal(markOne(q('checkbox', ['a', 'b']), ['a']), 0);
+  assert.equal(markOne(q('number', '42±0.5'), '42.4'), 1);
+  assert.equal(markOne(q('number', '42'), ''), 0);
+  assert.equal(markOne(q('short', 'colour|color'), ' Color '), 1);
+  assert.equal(markOne({ type: 'paragraph', answer: null, points: 1 }, 'x'), null);
+});
+
+test('new pages stay within the 50-query limit', async () => {
+  const { env, req, login } = setup();
+  await login('hod', 'lecturer', 'student');
+  const pages = [['hod', '/reports'], ['hod', '/staff'], ['hod', '/assessments'], ['hod', '/calendar?view=week'], ['hod', '/calendar?view=day'], ['hod', '/semester'],
+    ['lecturer', '/assessments/9501'], ['lecturer', '/assessments/9501/marks'], ['lecturer', '/courses/9203'], ['lecturer', '/reports?course=9203'],
+    ['student', '/reports'], ['student', '/attendance'], ['student', '/assessments'], ['student', '/assessments/9501'], ['student', '/assessments/9507'], ['student', '/calendar']];
+  for (const [who, path] of pages) {
+    env.DB.queries = 0;
+    const r = await req(S + path, { as: who });
+    assert.equal(r.status, 200, path);
+    assert.ok(env.DB.queries <= 50, `${path}: ${env.DB.queries} queries`);
+  }
+});

@@ -6,7 +6,10 @@ import { currentPerson, isOwner, startGoogle, finishGoogle, clearCookie } from '
 import { accessFor } from './roles.js';
 import { getAccountBySlug } from './data.js';
 import { landing, login, me, openAccount, join, checkin, checkinApi } from './home.js';
-import { overview, semesters, calendar, courses, courseDetail, openCheckin, timetable, people } from './account.js';
+import { overview, semesters, courses, courseDetail, openCheckin, timetable, people } from './account.js';
+import { calendar } from './calendar.js';
+import { assessments, assessment, marks, materialsPost, FRAME_HOSTS } from './teaching.js';
+import { reports, attendancePage, directory, savePhone } from './reports.js';
 import { ownerConsole } from './owner.js';
 import { scan, done, livePage, liveStatus, closeMeeting, decideDevice } from './qr.js';
 import { personFromDevice } from './auth.js';
@@ -17,7 +20,8 @@ const SECURITY_HEADERS = {
   'x-content-type-options': 'nosniff',
   'referrer-policy': 'strict-origin-when-cross-origin',
   'x-frame-options': 'DENY',
-  'content-security-policy': "default-src 'self'; img-src 'self' data: https://*.googleusercontent.com; style-src 'self' 'unsafe-inline'; script-src 'self'; form-action 'self' https://accounts.google.com; frame-ancestors 'none'; base-uri 'none'",
+  // Embedded course videos, slides and forms may come only from these hosts.
+  'content-security-policy': `default-src 'self'; img-src 'self' data: https://*.googleusercontent.com; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src ${FRAME_HOSTS.join(' ')}; form-action 'self' https://accounts.google.com; frame-ancestors 'none'; base-uri 'none'`,
 };
 
 // Forms must come from this site (stops another site posting on a signed-in person's behalf).
@@ -61,6 +65,7 @@ async function route(request, env) {
   if (path === '/demo') return demoPage(ctx);
   if (path === '/logout' && method === 'POST') return redirect('/', 303, { 'set-cookie': clearCookie(request) });
   if (path === '/privacy') return privacy(ctx);
+  if (path === '/me/phone' && method === 'POST') return savePhone(ctx);
   if (path === '/me') return me(ctx);
   if (path === '/new') return openAccount(ctx);
   if (path === '/join') return join(ctx);
@@ -82,9 +87,16 @@ async function route(request, env) {
     if (rest === '/courses') return courses(actx);
     if (rest === '/timetable') return timetable(actx);
     if (rest === '/people') return people(actx);
-    const c = /^\/courses\/(\d+)(\/checkin)?$/.exec(rest);
+    if (rest === '/reports') return reports(actx);
+    if (rest === '/attendance') return attendancePage(actx);
+    if (rest === '/staff') return directory(actx);
+    if (rest === '/assessments') return assessments(actx);
+    const as = /^\/assessments\/(\d+)(\/marks)?$/.exec(rest);
+    if (as) { if (!access.member) throw new HttpError(403, 'You are not a member of this account.'); return as[2] ? marks(actx, Number(as[1])) : assessment(actx, Number(as[1])); }
+    const c = /^\/courses\/(\d+)(\/checkin|\/materials)?$/.exec(rest);
     if (c && !c[2]) { if (!access.member) throw new HttpError(403, 'You are not a member of this account.'); return courseDetail(actx, Number(c[1])); }
-    if (c && c[2] && method === 'POST') return openCheckin(actx, Number(c[1]));
+    if (c && c[2] === '/checkin' && method === 'POST') return openCheckin(actx, Number(c[1]));
+    if (c && c[2] === '/materials' && method === 'POST') { if (!access.member) throw new HttpError(403, 'You are not a member of this account.'); return materialsPost(actx, Number(c[1])); }
     const mt = /^\/meetings\/(\d+)\/(live|status|close)$/.exec(rest);
     if (mt && mt[2] === 'live') return livePage(actx, Number(mt[1]));
     if (mt && mt[2] === 'status') return liveStatus(actx, Number(mt[1]));

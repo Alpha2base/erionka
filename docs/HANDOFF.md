@@ -9,7 +9,7 @@ Paste this into a new Claude Code session, with the `Alpha2base/erionka` reposit
 - **Repo:** https://github.com/Alpha2base/erionka (AGPL-3.0). One Cloudflare Worker plus D1. Every push to `main` runs the tests, then deploys through GitHub Actions.
 - **Deploy is waiting on the owner.** The repository needs two secrets, `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. Until they are added, the deploy job skips with a warning. The first deploy creates the D1 database and fills in its id. See `docs/SETUP.md`.
 - **Google sign-in has never been tried live.** It needs `GOOGLE_CLIENT_ID` (a variable) and `GOOGLE_CLIENT_SECRET` (a secret), both set in the Cloudflare dashboard. The redirect URI is `https://<worker address>/auth/callback`.
-- **Tests:** `npm test` runs on Node 22 with no install. 22 tests run the Worker against node:sqlite through a D1 shim (`test/d1-shim.mjs`), which counts queries.
+- **Tests:** `npm test` runs on Node 22 with no install. 34 tests run the Worker against node:sqlite through a D1 shim (`test/d1-shim.mjs`), which counts queries.
 
 ## Code map
 
@@ -19,10 +19,13 @@ Paste this into a new Claude Code session, with the `Alpha2base/erionka` reposit
 | `src/auth.js` | Signed session cookie, Google OAuth, `signValue`/`readValue`, device cookie helpers, `personFromDevice` |
 | `src/qr.js` | Rotating QR: tokens, projector page, status JSON, phone approval, student scan → sign in → register → check in |
 | `src/home.js` | Landing, `/me`, open account, join by code, typed-code check-in and offline queue API |
-| `src/account.js` | Account pages: overview, semester, calendar, courses, timetable (clash checks), people; `openCheckin` hands over to `openQr` |
+| `src/account.js` | Account pages: overview, semester dates (HOD, admin, exam officer), courses with teaching teams, course page, one-save timetable (clash checks), people; `openCheckin` hands over to `openQr` |
+| `src/calendar.js` | Month, week and day calendar: weekly classes expanded over the lecture period, one-off classes, semester dates and events |
+| `src/teaching.js` | Course materials (links, Drive files, embeds from an allowlist that matches the CSP `frame-src`), assessments (quiz, CA, assignment, exam), question builder, timed answering, automatic marking, mark sheet with paste |
+| `src/reports.js` | Student "My progress" (released results, GPA, attendance), staff analytics, student attendance page, staff directory (contact details for staff only), phone number |
 | `src/demo.js` | Sample department (DEMO_MODE=1); `/auth/demo` accepts `next`, and `as=newstudent` creates a fresh person |
 | `public/` | Static assets served before the Worker: `live.js` (canvas QR and animation), `live.css`, `vendor/qrcode.js` (MIT, qrcode-generator 1.4.4) |
-| `migrations/` | `0001_init.sql`, `0002_qr_devices.sql` (meetings.mode/secret, checkins.device, devices table) |
+| `migrations/` | `0001_init.sql`, `0002_qr_devices.sql` (meetings.mode/secret, checkins.device, devices table), `0003_teaching.sql` (course_staff, slot lecturer/date/seats, materials, assessments, questions, submissions, people.phone) |
 
 ## How QR check-in works
 
@@ -39,8 +42,9 @@ Paste this into a new Claude Code session, with the `Alpha2base/erionka` reposit
 - **Scannability:** checked by decoding Playwright screenshots with jsQR. Every frame decodes except during the 0.65 s change animation. If you change the drawing in `live.js`, keep these:
   - dots at radius 0.45 with joins to neighbouring dots
   - a 4-module clear band around the code
-  - light decoration (`#dfe2f7`)
+  - fingerprint ridges: very pale behind the code (alpha .12), light outside the clear band (`#d8dbfa`–`#f5dcef`). Darker ridges broke decoding in tests.
   - no highlight over the code
+  - `roundRect(..., true)` keeps the current path; without it the clip around the code inverts
 
 ## Known gaps (good next jobs, in order)
 
@@ -48,8 +52,10 @@ Paste this into a new Claude Code session, with the `Alpha2base/erionka` reposit
 2. **Phone management page.** Add a page where staff list and reset a student's phones outside a live class (today, approval only happens on the projector).
 3. **Lecturer chooses the duration.** Check-in currently stays open for a fixed 15 minutes.
 4. **Real-device test.** Scan with an iPhone camera and an Android Google Lens, on a real projector, at the back of a 300-seat hall. Make the QR larger if needed. The code is version 4–5, about 37 modules.
-5. **Module 4 from `docs/PLAN.md`.** CA and grading schemes set by the HOD.
-6. **Node 20 deprecation warning in Actions.** Bump `actions/setup-node` to Node 22.
+5. **Results approval.** Lecturers release results per assessment; there is no HOD or exam-board approval step yet.
+6. **File uploads.** Materials and assignment hand-ins are links (Google Drive). Real uploads need an R2 bucket.
+7. **Embedded Google Forms and Jotforms** do not send marks back; lecturers enter or paste them on the mark sheet.
+8. **"Team leaders"** were asked for alongside admins and HODs for semester dates. No such role exists yet; exam officers were given the right instead.
 
 ## Rules (keep them)
 

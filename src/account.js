@@ -1,10 +1,12 @@
-// Pages inside one account: overview, semester dates, calendar, courses, timetable, people, check-in codes.
+// Pages inside one account: overview, semester dates, courses and their teams, timetable, people, check-in codes.
+// The calendar is in calendar.js; assessments and materials in teaching.js; reports in reports.js.
 
 import { openQr } from './qr.js';
 import { html, form, redirect, nowIso, isIsoDate, fmtDate, parseTime, fmtTime, DAYS, shortCode, HttpError, randomId } from './util.js';
 import { page } from './layout.js';
 import { ROLE_LABELS } from './roles.js';
-import { currentSemester, studentCount, slotsFor, studentRecord, audit } from './data.js';
+import { currentSemester, studentCount, slotsFor, studentRecord, audit, courseTeam, myCourseIds } from './data.js';
+import { materialsSection, courseRights } from './teaching.js';
 import { findClashes, clashesFor, describeClash } from './timetable.js';
 
 const need = (ok, msg = 'You do not have access to this page.') => { if (!ok) throw new HttpError(403, msg); };
@@ -36,11 +38,12 @@ export async function overview(ctx) {
   }
 
   if (access.lecturer) {
-    const { results: mine } = await env.DB.prepare('SELECT c.*, (SELECT COUNT(*) FROM registrations r WHERE r.course_id = c.id) AS registered FROM courses c WHERE c.account_id = ? AND c.lecturer_id = ? AND (? IS NULL OR c.semester_id = ?) ORDER BY c.code')
-      .bind(account.id, person.id, sem?.id ?? null, sem?.id ?? null).all();
+    const { results: mine } = await env.DB.prepare(`SELECT c.*, (SELECT COUNT(*) FROM registrations r WHERE r.course_id = c.id) AS registered FROM courses c
+      WHERE c.account_id = ? AND (c.lecturer_id = ? OR c.id IN (SELECT course_id FROM course_staff WHERE person_id = ? AND role = 'lecturer')) AND (? IS NULL OR c.semester_id = ?) ORDER BY c.code`)
+      .bind(account.id, person.id, person.id, sem?.id ?? null, sem?.id ?? null).all();
     parts.push(html`<h2>My courses</h2>${mine.length ? html`<table><tr><th>Course</th><th>Students</th><th></th></tr>${mine.map((c) => html`<tr><td>${c.code} · ${c.title}</td><td>${c.registered}</td>
       <td><form class="inline" method="post" action="/a/${account.slug}/courses/${c.id}/checkin"><button>Open check-in</button></form>
-      <a class="btn quiet" href="/a/${account.slug}/courses/${c.id}">Attendance</a></td></tr>`)}</table>` : html`<p class="muted">No courses assigned to you yet.</p>`}`);
+      <a class="btn quiet" href="/a/${account.slug}/courses/${c.id}">Course page</a></td></tr>`)}</table>` : html`<p class="muted">No courses assigned to you yet.</p>`}`);
   }
 
   if (access.student) {
@@ -52,7 +55,7 @@ export async function overview(ctx) {
     const todays = slots.filter((s) => mineIds.has(s.course_id));
     parts.push(html`<h2>Today</h2>${me ? html`<p class="muted">${me.matric} · ${me.level} level</p>` : ''}
       ${todays.length ? html`<table>${todays.map((s) => html`<tr><td>${fmtTime(s.start_min)}–${fmtTime(s.end_min)}</td><td>${s.code} · ${s.title}</td><td>${s.venue}</td></tr>`)}</table>` : html`<p class="muted">No classes today.</p>`}
-      <p><a class="btn" href="/checkin">Check in to a class</a> <a class="btn quiet" href="/a/${account.slug}/courses">Register courses</a></p>`);
+      <p><a class="btn" href="/a/${account.slug}/attendance">Attendance and check-in</a> <a class="btn quiet" href="/a/${account.slug}/assessments">Assessments</a> <a class="btn quiet" href="/a/${account.slug}/reports">My progress</a> <a class="btn quiet" href="/a/${account.slug}/courses">Register courses</a></p>`);
   }
 
   return view(ctx, account.name, '', html`<h1>${account.name}</h1>${parts}`);
@@ -73,90 +76,71 @@ export function checkSemester(f) {
   return null;
 }
 
+// Administrators, HODs and exam officers set the semester dates.
+export const canSetDates = (access) => access.manage || access.has('exam_officer');
+
 export async function semesters(ctx) {
-  const { env, account, access, request } = ctx;
-  need(access.manage);
+  const { env, account, access, request, url } = ctx;
+  need(canSetDates(access), 'Only administrators, HODs and exam officers set semester dates.');
   if (request.method === 'POST') {
     const f = await form(request);
+    if (f.action === 'delete') {
+      const used = await env.DB.prepare('SELECT 1 FROM courses WHERE semester_id = ? AND account_id = ? LIMIT 1').bind(Number(f.id), account.id).first();
+      if (used) return back(ctx, '/semester', 'Error: this semester has courses, so it cannot be deleted. Change its dates instead.');
+      await env.DB.prepare('DELETE FROM semesters WHERE id = ? AND account_id = ?').bind(Number(f.id), account.id).run();
+      await audit(env, account.id, ctx.person?.id, 'semester.delete', f.id);
+      return back(ctx, '/semester', 'Semester deleted.');
+    }
     const err = checkSemester(f);
-    if (err) return back(ctx, '/semester', `Error: ${err}`);
+    if (err) return back(ctx, `/semester${f.id ? `?edit=${Number(f.id)}` : ''}`, `Error: ${err}`);
+    const vals = [f.session_label, f.name.slice(0, 60), f.lectures_start, f.lectures_end, f.exams_start, f.exams_end, f.results_due];
+    if (f.id) {
+      await env.DB.prepare('UPDATE semesters SET session_label = ?, name = ?, lectures_start = ?, lectures_end = ?, exams_start = ?, exams_end = ?, results_due = ? WHERE id = ? AND account_id = ?')
+        .bind(...vals, Number(f.id), account.id).run();
+      await audit(env, account.id, ctx.person?.id, 'semester.update', `${f.session_label} ${f.name}`);
+      return back(ctx, '/semester', 'Semester dates updated. Everyone’s calendar now shows the new dates.');
+    }
     await env.DB.prepare(`INSERT INTO semesters (account_id, session_label, name, lectures_start, lectures_end, exams_start, exams_end, results_due, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(account.id, f.session_label, f.name.slice(0, 60), f.lectures_start, f.lectures_end, f.exams_start, f.exams_end, f.results_due, nowIso()).run();
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(account.id, ...vals, nowIso()).run();
     await audit(env, account.id, ctx.person?.id, 'semester.create', `${f.session_label} ${f.name}`);
     return back(ctx, '/semester', 'Semester saved. Its dates now appear on everyone’s calendar.');
   }
   const { results } = await env.DB.prepare('SELECT * FROM semesters WHERE account_id = ? ORDER BY lectures_start DESC').bind(account.id).all();
+  const edit = results.find((x) => x.id === Number(url.searchParams.get('edit')));
   return view(ctx, 'Semester dates', '/semester', html`<h1>Semester dates</h1>
-    ${results.length ? html`<table><tr><th>Semester</th>${DATE_FIELDS.map(([, l]) => html`<th>${l}</th>`)}</tr>${results.map((s) => html`<tr><td>${s.session_label} · ${s.name}</td>${DATE_FIELDS.map(([k]) => html`<td>${fmtDate(s[k])}</td>`)}</tr>`)}</table>` : html`<p class="muted">No semesters yet.</p>`}
-    <h2>Add a semester</h2>
-    <form class="box" method="post"><div class="row"><label>Session<input name="session_label" placeholder="2026/2027" required></label><label>Semester<input name="name" placeholder="First semester" required></label></div>
-    <div class="row">${DATE_FIELDS.map(([k, l]) => html`<label>${l}<input type="date" name="${k}" required></label>`)}</div>
-    <p class="muted">Add holidays and closures on the calendar; they pause attendance counting.</p><button>Save semester</button></form>`);
-}
-
-// ---------------------------------------------------------------- calendar
-
-export async function visibleEvents(env, account, access, person, fromDate) {
-  const { results } = await env.DB.prepare(`SELECT e.*, c.code AS course_code FROM events e LEFT JOIN courses c ON c.id = e.course_id
-    WHERE e.account_id = ? AND e.end_date >= ? ORDER BY e.start_date, e.id`).bind(account.id, fromDate).all();
-  if (access.staff) return results;
-  const me = person ? await studentRecord(env, account.id, person.id) : null;
-  const { results: reg } = person ? await env.DB.prepare('SELECT course_id FROM registrations WHERE account_id = ? AND person_id = ?').bind(account.id, person.id).all() : { results: [] };
-  const courses = new Set(reg.map((r) => r.course_id));
-  return results.filter((e) => e.visibility === 'account' || (e.visibility === 'level' && me && e.level === me.level) || (e.visibility === 'course' && courses.has(e.course_id)));
-}
-
-export async function calendar(ctx) {
-  const { env, account, access, person, request } = ctx;
-  need(access.member);
-  if (request.method === 'POST') {
-    need(access.manage || access.lecturer);
-    const f = await form(request);
-    if (!f.title) return back(ctx, '/calendar', 'Error: give the event a title.');
-    if (!isIsoDate(f.start_date)) return back(ctx, '/calendar', 'Error: pick a start date.');
-    const end = isIsoDate(f.end_date) ? f.end_date : f.start_date;
-    if (end < f.start_date) return back(ctx, '/calendar', 'Error: the end date is before the start date.');
-    const vis = ['account', 'staff', 'level', 'course'].includes(f.visibility) ? f.visibility : 'account';
-    if (!access.manage && vis !== 'course') return back(ctx, '/calendar', 'Error: lecturers can add events for their own courses only.');
-    let courseId = null;
-    if (vis === 'course') {
-      const c = await env.DB.prepare('SELECT id, lecturer_id FROM courses WHERE id = ? AND account_id = ?').bind(Number(f.course_id), account.id).first();
-      if (!c) return back(ctx, '/calendar', 'Error: choose a course.');
-      if (!access.manage && c.lecturer_id !== person.id) return back(ctx, '/calendar', 'Error: that is not your course.');
-      courseId = c.id;
-    }
-    const level = vis === 'level' ? Number(f.level) || null : null;
-    await env.DB.prepare('INSERT INTO events (account_id, title, start_date, end_date, visibility, level, course_id, is_closure, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .bind(account.id, f.title.slice(0, 120), f.start_date, end, vis, level, courseId, f.is_closure && access.manage ? 1 : 0, person.id, nowIso()).run();
-    return back(ctx, '/calendar', 'Event added.');
-  }
-  const today = new Date().toISOString().slice(0, 10);
-  const events = await visibleEvents(env, account, access, person, today);
-  const sem = await currentSemester(env, account.id, today);
-  const key = sem ? DATE_FIELDS.map(([k, l]) => ({ title: `${l} (${sem.name})`, start_date: sem[k], end_date: sem[k], visibility: 'account', semester: true })).filter((e) => e.start_date >= today) : [];
-  const all = [...key, ...events].sort((a, b) => a.start_date.localeCompare(b.start_date));
-  const { results: courses } = await env.DB.prepare('SELECT id, code FROM courses WHERE account_id = ? AND (? OR lecturer_id = ?) ORDER BY code').bind(account.id, access.manage ? 1 : 0, person.id).all();
-  const who = (e) => (e.semester ? 'Everyone' : e.visibility === 'account' ? 'Everyone' : e.visibility === 'staff' ? 'Staff only' : e.visibility === 'level' ? `${e.level} level` : e.course_code || 'Course');
-  return view(ctx, 'Calendar', '/calendar', html`<h1>Calendar</h1>
-    ${all.length ? html`<table><tr><th>Date</th><th>Event</th><th>Who sees it</th></tr>${all.map((e) => html`<tr><td>${fmtDate(e.start_date)}${e.end_date !== e.start_date ? html` – ${fmtDate(e.end_date)}` : ''}</td><td>${e.title}${e.is_closure ? html` <span class="tag">closure</span>` : ''}</td><td class="muted">${who(e)}</td></tr>`)}</table>` : html`<p class="muted">Nothing coming up.</p>`}
-    ${access.manage || access.lecturer ? html`<h2>Add an event</h2><form class="box" method="post">
-      <label>Title<input name="title" required maxlength="120"></label>
-      <div class="row"><label>Start<input type="date" name="start_date" required></label><label>End (optional)<input type="date" name="end_date"></label></div>
-      <div class="row"><label>Who sees it<select name="visibility">${access.manage ? html`<option value="account">Everyone in the account</option><option value="staff">Staff only</option><option value="level">One level</option>` : ''}<option value="course">One course</option></select></label>
-      <label>Level (for one level)<select name="level"><option value="">–</option>${[100, 200, 300, 400, 500].map((l) => html`<option>${l}</option>`)}</select></label>
-      <label>Course (for one course)<select name="course_id"><option value="">–</option>${courses.map((c) => html`<option value="${c.id}">${c.code}</option>`)}</select></label></div>
-      ${access.manage ? html`<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="is_closure" value="1"> Holiday or closure (pauses attendance)</label>` : ''}
-      <button>Add event</button></form>` : ''}`);
+    ${results.length ? html`<table><tr><th>Semester</th>${DATE_FIELDS.map(([, l]) => html`<th>${l}</th>`)}<th></th></tr>${results.map((s) => html`<tr><td>${s.session_label} · ${s.name}</td>${DATE_FIELDS.map(([k]) => html`<td>${fmtDate(s[k])}</td>`)}
+      <td><a class="btn quiet small" href="?edit=${s.id}">Edit</a> <form class="inline" method="post"><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="${s.id}"><button class="quiet small">Delete</button></form></td></tr>`)}</table>` : html`<p class="muted">No semesters yet.</p>`}
+    <h2>${edit ? `Edit ${edit.session_label} ${edit.name}` : 'Add a semester'}</h2>
+    <form class="box" method="post">${edit ? html`<input type="hidden" name="id" value="${edit.id}">` : ''}<div class="row"><label>Session<input name="session_label" placeholder="2026/2027" value="${edit?.session_label || ''}" required></label><label>Semester<input name="name" placeholder="First semester" value="${edit?.name || ''}" required></label></div>
+    <div class="row">${DATE_FIELDS.map(([k, l]) => html`<label>${l}<input type="date" name="${k}" value="${edit?.[k] || ''}" required></label>`)}</div>
+    <p class="muted">Add holidays and closures on the calendar; they pause classes and attendance counting.</p><button>${edit ? 'Save changes' : 'Save semester'}</button>${edit ? html` <a class="btn quiet" href="?">Cancel</a>` : ''}</form>`);
 }
 
 // ---------------------------------------------------------------- courses
+
+const lecturersOf = async (env, accountId) => (await env.DB.prepare("SELECT DISTINCT p.id, p.name FROM roles r JOIN people p ON p.id = r.person_id WHERE r.account_id = ? AND r.role IN ('lecturer', 'hod') ORDER BY p.name").bind(accountId).all()).results;
+const staffOf = async (env, accountId) => (await env.DB.prepare("SELECT DISTINCT p.id, p.name FROM roles r JOIN people p ON p.id = r.person_id WHERE r.account_id = ? AND r.role != 'student' ORDER BY p.name").bind(accountId).all()).results;
+
+// Saves a course's lecturers and moderators from a form's ticked boxes (lecturers[], moderators[]).
+async function saveTeam(env, accountId, courseId, fd, allowed) {
+  const ok = new Set(allowed.map((p) => p.id));
+  const lect = fd.getAll('lecturers').map(String).filter((x) => ok.has(x));
+  const mods = fd.getAll('moderators').map(String).filter((x) => ok.has(x));
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM course_staff WHERE course_id = ? AND account_id = ?').bind(courseId, accountId),
+    ...lect.map((pid) => env.DB.prepare("INSERT OR IGNORE INTO course_staff (course_id, person_id, account_id, role) VALUES (?, ?, ?, 'lecturer')").bind(courseId, pid, accountId)),
+    ...mods.map((pid) => env.DB.prepare("INSERT OR IGNORE INTO course_staff (course_id, person_id, account_id, role) VALUES (?, ?, ?, 'moderator')").bind(courseId, pid, accountId)),
+  ]);
+}
+const ticks = (name, people, chosen = new Set()) => html`<div class="ticks">${people.map((p) => html`<label class="tick"><input type="checkbox" name="${name}" value="${p.id}" ${chosen.has(p.id) ? 'checked' : ''}> ${p.name}</label>`)}</div>`;
 
 export async function courses(ctx) {
   const { env, account, access, person, request } = ctx;
   need(access.member);
   const sem = await currentSemester(env, account.id);
   if (request.method === 'POST') {
-    const f = await form(request);
+    const fd = await request.formData();
+    const f = Object.fromEntries([...fd.entries()].map(([k, v]) => [k, String(v).trim()]));
     if (f.action === 'register' || f.action === 'drop') {
       need(access.student, 'Only students register for courses.');
       const c = await env.DB.prepare('SELECT id FROM courses WHERE id = ? AND account_id = ?').bind(Number(f.course_id), account.id).first();
@@ -171,19 +155,23 @@ export async function courses(ctx) {
     if (!/^[A-Z]{2,4} ?\d{3}[A-Z]?$/.test(code)) return back(ctx, '/courses', 'Error: course code should look like CSC 301.');
     const level = Number(f.level);
     if (![100, 200, 300, 400, 500, 600].includes(level)) return back(ctx, '/courses', 'Error: choose a level.');
-    let lecturer = null;
+    const staff = await staffOf(env, account.id);
+    let leader = null;
     if (f.lecturer_id) {
-      const l = await env.DB.prepare("SELECT person_id FROM roles WHERE account_id = ? AND person_id = ? AND role = 'lecturer'").bind(account.id, f.lecturer_id).first();
-      if (!l) return back(ctx, '/courses', 'Error: that lecturer is not in this account.');
-      lecturer = l.person_id;
+      if (!staff.some((p) => p.id === f.lecturer_id)) return back(ctx, '/courses', 'Error: the module leader must be on the staff of this account.');
+      leader = f.lecturer_id;
     }
+    let id;
     try {
-      await env.DB.prepare('INSERT INTO courses (account_id, semester_id, code, title, units, level, lecturer_id) VALUES (?, ?, ?, ?, ?, ?, ?)')
-        .bind(account.id, sem.id, code, String(f.title || code).slice(0, 120), Math.min(Math.max(Number(f.units) || 3, 1), 12), level, lecturer).run();
+      const r = await env.DB.prepare('INSERT INTO courses (account_id, semester_id, code, title, units, level, lecturer_id) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .bind(account.id, sem.id, code, String(f.title || code).slice(0, 120), Math.min(Math.max(Number(f.units) || 3, 1), 12), level, leader).run();
+      id = r.meta.last_row_id;
     } catch { return back(ctx, '/courses', `Error: ${code} already exists this semester.`); }
+    await saveTeam(env, account.id, id, fd, staff);
     return back(ctx, '/courses', `${code} added.`);
   }
-  const { results: list } = await env.DB.prepare(`SELECT c.*, p.name AS lecturer, (SELECT COUNT(*) FROM registrations r WHERE r.course_id = c.id) AS registered
+  const { results: list } = await env.DB.prepare(`SELECT c.*, p.name AS lecturer, (SELECT COUNT(*) FROM registrations r WHERE r.course_id = c.id) AS registered,
+      (SELECT GROUP_CONCAT(pp.name, ', ') FROM course_staff cs JOIN people pp ON pp.id = cs.person_id WHERE cs.course_id = c.id AND cs.role = 'lecturer') AS team
     FROM courses c LEFT JOIN people p ON p.id = c.lecturer_id WHERE c.account_id = ? AND (? IS NULL OR c.semester_id = ?) ORDER BY c.level, c.code`).bind(account.id, sem?.id ?? null, sem?.id ?? null).all();
   let mine = new Set(), myLevel = null;
   if (access.student) {
@@ -191,45 +179,80 @@ export async function courses(ctx) {
     mine = new Set(reg.map((r) => r.course_id));
     myLevel = (await studentRecord(env, account.id, person.id))?.level;
   }
-  const { results: lecturers } = access.manage ? await env.DB.prepare("SELECT p.id, p.name FROM roles r JOIN people p ON p.id = r.person_id WHERE r.account_id = ? AND r.role = 'lecturer' ORDER BY p.name").bind(account.id).all() : { results: [] };
+  const staff = access.manage ? await staffOf(env, account.id) : [];
   return view(ctx, 'Courses', '/courses', html`<h1>Courses${sem ? html` <span class="muted" style="font-size:15px">· ${sem.session_label} ${sem.name}</span>` : ''}</h1>
-    ${list.length ? html`<table><tr><th>Code</th><th>Title</th><th>Level</th><th>Units</th><th>Lecturer</th><th>Registered</th>${access.student ? html`<th></th>` : ''}</tr>
-    ${list.map((c) => html`<tr><td>${access.staff ? html`<a href="/a/${account.slug}/courses/${c.id}">${c.code}</a>` : c.code}</td><td>${c.title}</td><td>${c.level}</td><td>${c.units}</td><td>${c.lecturer || html`<span class="muted">not assigned</span>`}</td><td>${c.registered}</td>
+    ${list.length ? html`<table><tr><th>Code</th><th>Title</th><th>Level</th><th>Units</th><th>Module leader</th><th>Lecturers</th><th>Registered</th>${access.student ? html`<th></th>` : ''}</tr>
+    ${list.map((c) => html`<tr><td>${access.staff || mine.has(c.id) ? html`<a href="/a/${account.slug}/courses/${c.id}">${c.code}</a>` : c.code}</td><td>${c.title}</td><td>${c.level}</td><td>${c.units}</td><td>${c.lecturer || html`<span class="muted">not assigned</span>`}</td><td class="small">${c.team || ''}</td><td>${c.registered}</td>
       ${access.student ? html`<td>${mine.has(c.id) ? html`<form class="inline" method="post"><input type="hidden" name="course_id" value="${c.id}"><button class="quiet" name="action" value="drop">Drop</button></form>` : c.level <= (myLevel || 0) ? html`<form class="inline" method="post"><input type="hidden" name="course_id" value="${c.id}"><button name="action" value="register">Register</button></form>` : ''}</td>` : ''}</tr>`)}</table>` : html`<p class="muted">No courses yet.</p>`}
-    ${access.manage ? html`<h2>Add a course</h2><form class="box" method="post"><input type="hidden" name="action" value="add">
+    ${access.manage ? html`<h2>Add a course</h2><form class="box wide" method="post"><input type="hidden" name="action" value="add">
       <div class="row"><label>Code<input name="code" placeholder="CSC 301" required></label><label>Units<input type="number" name="units" value="3" min="1" max="12"></label><label>Level<select name="level">${[100, 200, 300, 400, 500].map((l) => html`<option>${l}</option>`)}</select></label></div>
       <label>Title<input name="title" required maxlength="120"></label>
-      <label>Lecturer<select name="lecturer_id"><option value="">Assign later</option>${lecturers.map((l) => html`<option value="${l.id}">${l.name}</option>`)}</select></label>
+      <label>Module leader<select name="lecturer_id"><option value="">Assign later</option>${staff.map((l) => html`<option value="${l.id}">${l.name}</option>`)}</select></label>
+      <fieldset class="team"><legend>Other lecturers</legend>${ticks('lecturers', staff)}</fieldset>
+      <fieldset class="team"><legend>Moderators</legend>${ticks('moderators', staff)}</fieldset>
       <button>Add course</button></form>` : ''}`);
 }
 
-// One course: attendance summary and check-in sessions (staff).
+// One course: details, team, materials and assessments for everyone in it; attendance for staff.
 export async function courseDetail(ctx, courseId) {
-  const { env, account, access, person } = ctx;
-  need(access.staff);
+  const { env, account, access, person, request } = ctx;
   const c = await env.DB.prepare('SELECT c.*, p.name AS lecturer FROM courses c LEFT JOIN people p ON p.id = c.lecturer_id WHERE c.id = ? AND c.account_id = ?').bind(courseId, account.id).first();
   if (!c) throw new HttpError(404, 'Course not found.');
-  const { results: meetings } = await env.DB.prepare('SELECT m.*, (SELECT COUNT(*) FROM checkins k WHERE k.meeting_id = m.id) AS present FROM meetings m WHERE m.course_id = ? AND m.account_id = ? ORDER BY m.opens_at DESC').bind(c.id, account.id).all();
-  const { results: students } = await env.DB.prepare(`SELECT p.name, s.matric, (SELECT COUNT(*) FROM checkins k JOIN meetings m ON m.id = k.meeting_id WHERE m.course_id = ? AND k.person_id = p.id) AS attended
-    FROM registrations r JOIN people p ON p.id = r.person_id LEFT JOIN students s ON s.person_id = p.id AND s.account_id = r.account_id
-    WHERE r.course_id = ? AND r.account_id = ? ORDER BY s.matric`).bind(c.id, c.id, account.id).all();
-  const total = meetings.length;
-  const pct = (n) => (total ? Math.round((n / total) * 100) : 0);
-  const canOpen = access.manage || c.lecturer_id === person.id;
-  return view(ctx, c.code, '/courses', html`<h1>${c.code} · ${c.title}</h1><p class="muted">${c.level} level · ${c.units} units · ${c.lecturer || 'no lecturer assigned'}</p>
-    ${canOpen ? html`<form method="post" action="/a/${account.slug}/courses/${c.id}/checkin"><button>Open check-in for a class now</button></form>` : ''}
+  const rights = await courseRights(ctx, c);
+  const isRegistered = access.student && !!(await env.DB.prepare('SELECT 1 FROM registrations WHERE course_id = ? AND person_id = ?').bind(c.id, person.id).first());
+  need(access.staff || isRegistered, 'Register for this course to see its page.');
+  const team = await courseTeam(env, account.id, c.id);
+  const canTeam = access.manage || c.lecturer_id === person.id;
+  if (request.method === 'POST') {
+    need(canTeam, 'Only the HOD, an administrator or the module leader can change the teaching team.');
+    const fd = await request.formData();
+    const staff = await staffOf(env, account.id);
+    if (access.manage && fd.get('lecturer_id') !== null) {
+      const lid = String(fd.get('lecturer_id'));
+      await env.DB.prepare('UPDATE courses SET lecturer_id = ? WHERE id = ? AND account_id = ?').bind(staff.some((p) => p.id === lid) ? lid : null, c.id, account.id).run();
+    }
+    await saveTeam(env, account.id, c.id, fd, staff);
+    return back(ctx, `/courses/${c.id}`, 'Teaching team saved.');
+  }
+  const { results: asmts } = await env.DB.prepare(`SELECT id, kind, title, weight, due_at, published, released FROM assessments WHERE course_id = ? AND account_id = ? ${rights.view ? '' : 'AND published = 1'} ORDER BY COALESCE(due_at, '9999'), id`).bind(c.id, account.id).all();
+  const KIND = { quiz: 'Quiz', ca: 'CA', assignment: 'Assignment', exam: 'Exam' };
+  const parts = [html`<p class="muted">${c.level} level · ${c.units} units</p>
+    <div class="cards team-cards"><div class="card"><div class="k">Module leader</div><b>${c.lecturer || 'Not assigned'}</b></div>
+      <div class="card"><div class="k">Lecturers</div><b>${team.lecturers.map((p) => p.name).join(', ') || '–'}</b></div>
+      <div class="card"><div class="k">Moderators</div><b>${team.moderators.map((p) => p.name).join(', ') || '–'}</b></div></div>`];
+  if (canTeam) {
+    const staff = await staffOf(env, account.id);
+    parts.push(html`<details class="addev"><summary class="btn quiet">Change the teaching team</summary><form class="box wide" method="post">
+      ${access.manage ? html`<label>Module leader<select name="lecturer_id"><option value="">Not assigned</option>${staff.map((l) => html`<option value="${l.id}" ${l.id === c.lecturer_id ? 'selected' : ''}>${l.name}</option>`)}</select></label>` : ''}
+      <fieldset class="team"><legend>Lecturers</legend>${ticks('lecturers', staff, new Set(team.lecturers.map((p) => p.id)))}</fieldset>
+      <fieldset class="team"><legend>Moderators</legend>${ticks('moderators', staff, new Set(team.moderators.map((p) => p.id)))}</fieldset><button>Save team</button></form></details>`);
+  }
+  parts.push(await materialsSection(ctx, c, rights));
+  parts.push(html`<h2>Assessments</h2>${asmts.length ? html`<div class="alist">${asmts.map((a) => html`<a class="card arow" href="/a/${account.slug}/assessments/${a.id}"><span class="kind k-${a.kind}">${KIND[a.kind]}</span>
+    <span class="t"><b>${a.title}</b><small>${a.weight}% of the course${a.due_at ? ` · due ${fmtDate(a.due_at.slice(0, 10))}` : ''}</small></span>${rights.view ? html`<span class="tag">${a.released ? 'Released' : a.published ? 'Published' : 'Draft'}</span>` : ''}</a>`)}</div>` : html`<p class="muted">None yet.</p>`}
+    ${rights.teach ? html`<p><a class="btn quiet" href="/a/${account.slug}/assessments">New assessment</a></p>` : ''}`);
+  if (access.staff) {
+    const { results: meetings } = await env.DB.prepare('SELECT m.*, (SELECT COUNT(*) FROM checkins k WHERE k.meeting_id = m.id) AS present FROM meetings m WHERE m.course_id = ? AND m.account_id = ? ORDER BY m.opens_at DESC').bind(c.id, account.id).all();
+    const { results: students } = await env.DB.prepare(`SELECT p.name, s.matric, (SELECT COUNT(*) FROM checkins k JOIN meetings m ON m.id = k.meeting_id WHERE m.course_id = ? AND k.person_id = p.id) AS attended
+      FROM registrations r JOIN people p ON p.id = r.person_id LEFT JOIN students s ON s.person_id = p.id AND s.account_id = r.account_id
+      WHERE r.course_id = ? AND r.account_id = ? ORDER BY s.matric`).bind(c.id, c.id, account.id).all();
+    const total = meetings.length;
+    const pct = (n) => (total ? Math.round((n / total) * 100) : 0);
+    parts.push(html`${rights.teach ? html`<form method="post" action="/a/${account.slug}/courses/${c.id}/checkin"><button>Open check-in for a class now</button></form>` : ''}
     <h2>Attendance (${total} class${total === 1 ? '' : 'es'})</h2>
     ${students.length ? html`<table><tr><th>Matric</th><th>Name</th><th>Attended</th><th>Rate</th></tr>${students.map((s) => html`<tr><td>${s.matric || ''}</td><td>${s.name}</td><td>${s.attended} of ${total}</td><td class="${total && pct(s.attended) < 75 ? 'bad' : ''}">${pct(s.attended)}%</td></tr>`)}</table>
       <p class="muted">Red: below the 75% usually needed to sit the exam.</p>` : html`<p class="muted">No students registered.</p>`}
     <h2>Check-in sessions</h2>${meetings.length ? html`<table><tr><th>Opened</th><th>Code</th><th>Present</th></tr>${meetings.map((m) => html`<tr><td>${m.opens_at.slice(0, 16).replace('T', ' ')} UTC</td><td>${m.code}</td><td>${m.present}</td></tr>`)}</table>` : html`<p class="muted">None yet.</p>`}`);
+  }
+  return view(ctx, c.code, '/courses', html`<p class="crumbs"><a href="/a/${account.slug}/courses">Courses</a></p><h1>${c.code} · ${c.title}</h1>${parts}`);
 }
 
-// Lecturer opens a check-in window for one class; students type the code shown in the room.
+// A lecturer of the course opens a check-in window for one class.
 export async function openCheckin(ctx, courseId) {
-  const { env, account, access, person } = ctx;
+  const { env, account } = ctx;
   const c = await env.DB.prepare('SELECT * FROM courses WHERE id = ? AND account_id = ?').bind(courseId, account.id).first();
   if (!c) throw new HttpError(404, 'Course not found.');
-  need(access.manage || c.lecturer_id === person.id, 'Only the course lecturer can open check-in.');
+  need((await courseRights(ctx, c)).teach, 'Only the course’s lecturers can open check-in.');
   return openQr(ctx, c);
 }
 
@@ -251,36 +274,63 @@ export async function timetable(ctx) {
       await env.DB.prepare('DELETE FROM slots WHERE id = ? AND account_id = ?').bind(Number(f.slot_id), account.id).run();
       return back(ctx, '/timetable', 'Class removed from the timetable.');
     }
+    // One save: course, lecturer, day or date, times, and the venue (picked, or typed in new with its seats).
     const course = await env.DB.prepare('SELECT * FROM courses WHERE id = ? AND account_id = ?').bind(Number(f.course_id), account.id).first();
-    const venue = await env.DB.prepare('SELECT * FROM venues WHERE id = ? AND account_id = ?').bind(Number(f.venue_id), account.id).first();
-    const day = Number(f.day), start = parseTime(f.start), end = parseTime(f.end);
-    if (!course || !venue) return back(ctx, '/timetable', 'Error: choose a course and a venue.');
+    if (!course) return back(ctx, '/timetable', 'Error: choose a course.');
+    let lecturer = course.lecturer_id;
+    if (f.lecturer_id) {
+      const ok = await env.DB.prepare("SELECT 1 FROM roles WHERE account_id = ? AND person_id = ? AND role != 'student'").bind(account.id, f.lecturer_id).first();
+      if (!ok) return back(ctx, '/timetable', 'Error: that lecturer is not on the staff of this account.');
+      lecturer = f.lecturer_id;
+    }
+    const onDate = isIsoDate(f.on_date) ? f.on_date : null;
+    const day = onDate ? ((new Date(onDate + 'T00:00:00Z').getUTCDay() + 6) % 7) + 1 : Number(f.day);
+    const start = parseTime(f.start), end = parseTime(f.end);
     if (!(day >= 1 && day <= 7) || start === null || end === null || end <= start) return back(ctx, '/timetable', 'Error: check the day and times.');
-    const proposed = { id: 0, day, start_min: start, end_min: end, venue_id: venue.id, venue: venue.name, lecturer_id: course.lecturer_id, level: course.level, code: course.code };
+    const seats = Number(f.seats) > 0 ? Math.round(Number(f.seats)) : null;
+    let venue;
+    if (f.new_venue) {
+      const name = f.new_venue.slice(0, 60);
+      venue = await env.DB.prepare('SELECT * FROM venues WHERE account_id = ? AND name = ?').bind(account.id, name).first();
+      if (!venue) {
+        const r = await env.DB.prepare('INSERT INTO venues (account_id, name, capacity) VALUES (?, ?, ?)').bind(account.id, name, seats).run();
+        venue = { id: r.meta.last_row_id, name, capacity: seats };
+      }
+    } else venue = await env.DB.prepare('SELECT * FROM venues WHERE id = ? AND account_id = ?').bind(Number(f.venue_id), account.id).first();
+    if (!venue) return back(ctx, '/timetable', 'Error: choose a venue or type a new one.');
+    const proposed = { id: 0, day, on_date: onDate, start_min: start, end_min: end, venue_id: venue.id, venue: venue.name, lecturer_id: lecturer, level: course.level, code: course.code };
     const clashes = clashesFor(proposed, await slotsFor(env, account.id, sem?.id));
     if (clashes.length && f.allow_clash !== '1') return back(ctx, '/timetable', `Error: not saved. ${clashes.map(describeClash).join(' · ')}. Tick "save anyway" to keep it.`);
-    await env.DB.prepare('INSERT INTO slots (account_id, course_id, venue_id, day, start_min, end_min) VALUES (?, ?, ?, ?, ?, ?)').bind(account.id, course.id, venue.id, day, start, end).run();
-    return back(ctx, '/timetable', clashes.length ? 'Saved with a clash. It is listed at the top of the timetable.' : 'Class added to the timetable.');
+    await env.DB.prepare('INSERT INTO slots (account_id, course_id, venue_id, day, start_min, end_min, lecturer_id, on_date, seats) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(account.id, course.id, venue.id, day, start, end, lecturer !== course.lecturer_id ? lecturer : null, onDate, seats).run();
+    const tight = seats && venue.capacity && seats > venue.capacity ? ` Note: ${venue.name} seats ${venue.capacity}, fewer than the ${seats} needed.` : '';
+    return back(ctx, '/timetable', (clashes.length ? 'Saved with a clash. It is listed at the top of the timetable.' : 'Class added to the timetable.') + tight);
   }
   const level = Number(url.searchParams.get('level')) || null;
   const all = await slotsFor(env, account.id, sem?.id);
   const shown = level ? all.filter((s) => s.level === level) : all;
   const clashes = findClashes(all);
-  const { results: courseList } = access.manage ? await env.DB.prepare('SELECT id, code, level FROM courses WHERE account_id = ? AND (? IS NULL OR semester_id = ?) ORDER BY code').bind(account.id, sem?.id ?? null, sem?.id ?? null).all() : { results: [] };
-  const { results: venues } = access.manage ? await env.DB.prepare('SELECT id, name FROM venues WHERE account_id = ? ORDER BY name').bind(account.id).all() : { results: [] };
+  const { results: courseList } = access.manage ? await env.DB.prepare('SELECT c.id, c.code, c.level, p.name AS leader FROM courses c LEFT JOIN people p ON p.id = c.lecturer_id WHERE c.account_id = ? AND (? IS NULL OR c.semester_id = ?) ORDER BY c.code').bind(account.id, sem?.id ?? null, sem?.id ?? null).all() : { results: [] };
+  const { results: venues } = access.manage ? await env.DB.prepare('SELECT id, name, capacity FROM venues WHERE account_id = ? ORDER BY name').bind(account.id).all() : { results: [] };
+  const lecturers = access.manage ? await staffOf(env, account.id) : [];
   const byDay = [1, 2, 3, 4, 5, 6, 7].map((d) => [d, shown.filter((s) => s.day === d)]).filter(([, s]) => s.length);
   return view(ctx, 'Timetable', '/timetable', html`<h1>Timetable${sem ? html` <span class="muted" style="font-size:15px">· ${sem.name}</span>` : ''}</h1>
     ${clashes.length ? html`<div class="note err"><strong>${clashes.length} clash${clashes.length === 1 ? '' : 'es'} found:</strong> ${clashes.map((c) => html`<div>${DAYS[c.a.day]} ${fmtTime(Math.max(c.a.start_min, c.b.start_min))}: ${describeClash(c)}</div>`)}</div>` : html`<p class="good">No clashes.</p>`}
-    <p>Level: <a href="?">all</a> ${[100, 200, 300, 400, 500].map((l) => html` · <a href="?level=${l}" ${level === l ? 'style="font-weight:700"' : ''}>${l}</a>`)}</p>
-    ${byDay.length ? byDay.map(([d, s]) => html`<h2>${DAYS[d]}</h2><table><tr><th>Time</th><th>Course</th><th>Level</th><th>Venue</th><th>Lecturer</th>${access.manage ? html`<th></th>` : ''}</tr>
-      ${s.map((x) => html`<tr><td>${fmtTime(x.start_min)}–${fmtTime(x.end_min)}</td><td>${x.code} · ${x.title}</td><td>${x.level}</td><td>${x.venue}</td><td>${x.lecturer || ''}</td>
+    <p>Level: <a href="?">all</a> ${[100, 200, 300, 400, 500].map((l) => html` · <a href="?level=${l}" ${level === l ? 'style="font-weight:700"' : ''}>${l}</a>`)} · <a href="/a/${account.slug}/calendar?view=week">See it as a week on the calendar</a></p>
+    ${byDay.length ? byDay.map(([d, s]) => html`<h2>${DAYS[d]}</h2><table><tr><th>Time</th><th>Course</th><th>Level</th><th>Venue</th><th>Seats</th><th>Lecturer</th>${access.manage ? html`<th></th>` : ''}</tr>
+      ${s.map((x) => html`<tr><td>${fmtTime(x.start_min)}–${fmtTime(x.end_min)}${x.on_date ? html`<br><span class="tag">${fmtDate(x.on_date)} only</span>` : ''}</td><td>${x.code} · ${x.title}</td><td>${x.level}</td><td>${x.venue}</td>
+      <td class="${x.seats && x.capacity && x.seats > x.capacity ? 'bad' : ''}">${x.seats ? `${x.seats} needed` : ''}${x.capacity ? html`<span class="muted small">${x.seats ? ' · ' : ''}${x.capacity} in room</span>` : ''}</td><td>${x.lecturer || ''}</td>
       ${access.manage ? html`<td><form class="inline" method="post"><input type="hidden" name="action" value="delete"><input type="hidden" name="slot_id" value="${x.id}"><button class="quiet">Remove</button></form></td>` : ''}</tr>`)}</table>`) : html`<p class="muted">No classes on the timetable yet.</p>`}
-    ${access.manage ? html`<h2>Add a class</h2><form class="box" method="post"><input type="hidden" name="action" value="slot">
-      <div class="row"><label>Course<select name="course_id" required>${courseList.map((c) => html`<option value="${c.id}">${c.code} (${c.level})</option>`)}</select></label>
-      <label>Venue<select name="venue_id" required>${venues.map((v) => html`<option value="${v.id}">${v.name}</option>`)}</select></label></div>
-      <div class="row"><label>Day<select name="day">${[1, 2, 3, 4, 5, 6].map((d) => html`<option value="${d}">${DAYS[d]}</option>`)}</select></label>
+    ${access.manage ? html`<h2>Add a class</h2><form class="box wide" method="post"><input type="hidden" name="action" value="slot">
+      <div class="row"><label>Course<select name="course_id" required>${courseList.map((c) => html`<option value="${c.id}">${c.code} (${c.level})${c.leader ? ` · ${c.leader}` : ''}</option>`)}</select></label>
+      <label>Lecturer<select name="lecturer_id"><option value="">The module leader</option>${lecturers.map((l) => html`<option value="${l.id}">${l.name}</option>`)}</select></label></div>
+      <div class="row"><label>Day (every week)<select name="day">${[1, 2, 3, 4, 5, 6].map((d) => html`<option value="${d}">${DAYS[d]}</option>`)}</select></label>
+      <label>Or one date only<input type="date" name="on_date"></label>
       <label>Start<input type="time" name="start" value="08:00" required></label><label>End<input type="time" name="end" value="10:00" required></label></div>
-      <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="allow_clash" value="1"> Save anyway if it clashes</label><button>Add class</button></form>
+      <div class="row"><label>Venue<select name="venue_id">${venues.map((v) => html`<option value="${v.id}">${v.name}${v.capacity ? ` (${v.capacity} seats)` : ''}</option>`)}</select></label>
+      <label>Or a new venue<input name="new_venue" placeholder="Lecture Theatre 3" maxlength="60"></label>
+      <label>Seats needed (optional)<input type="number" name="seats" min="1" max="5000"></label></div>
+      <label class="check"><input type="checkbox" name="allow_clash" value="1"> Save anyway if it clashes</label><button>Add class</button></form>
       <h2>Add a venue</h2><form class="box" method="post"><input type="hidden" name="action" value="venue"><div class="row"><label>Name<input name="venue_name" placeholder="Lecture Theatre 1" required></label><label>Seats<input type="number" name="capacity" min="1"></label></div><button>Add venue</button></form>` : ''}`);
 }
 
@@ -314,11 +364,12 @@ export async function people(ctx) {
       if (!['admin', 'hod', 'exam_officer', 'level_adviser', 'lecturer'].includes(role)) return back(ctx, '/people', 'Error: choose a role.');
       const email = String(f.email || '').toLowerCase();
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return back(ctx, '/people', 'Error: enter an email address.');
+      const phone = /^\+?[\d\s()-]{7,20}$/.test(f.phone || '') ? f.phone : null;
       let p = await env.DB.prepare('SELECT id FROM people WHERE email = ?').bind(email).first();
       if (!p) {
         p = { id: randomId() };
-        await env.DB.prepare('INSERT INTO people (id, email, name, created_at) VALUES (?, ?, ?, ?)').bind(p.id, email, f.name || email, nowIso()).run();
-      }
+        await env.DB.prepare('INSERT INTO people (id, email, name, phone, created_at) VALUES (?, ?, ?, ?, ?)').bind(p.id, email, f.name || email, phone, nowIso()).run();
+      } else if (phone) await env.DB.prepare('UPDATE people SET phone = ? WHERE id = ? AND phone IS NULL').bind(phone, p.id).run();
       const scope = role === 'level_adviser' ? String(Number(f.level) || 100) : '';
       await env.DB.prepare('INSERT OR IGNORE INTO roles (person_id, account_id, role, scope, created_at) VALUES (?, ?, ?, ?, ?)').bind(p.id, account.id, role, scope, nowIso()).run();
       await audit(env, account.id, person.id, 'role.add', `${role} ${email}`);
@@ -332,16 +383,16 @@ export async function people(ctx) {
     return back(ctx, '/people');
   }
   const { results: pending } = await env.DB.prepare("SELECT j.*, p.name, p.email FROM join_requests j JOIN people p ON p.id = j.person_id WHERE j.account_id = ? AND j.status = 'pending' ORDER BY j.created_at").bind(account.id).all();
-  const { results: staff } = await env.DB.prepare("SELECT r.id, r.role, r.scope, p.id AS person_id, p.name, p.email FROM roles r JOIN people p ON p.id = r.person_id WHERE r.account_id = ? AND r.role != 'student' ORDER BY r.role, p.name").bind(account.id).all();
+  const { results: staff } = await env.DB.prepare("SELECT r.id, r.role, r.scope, p.id AS person_id, p.name, p.email, p.phone FROM roles r JOIN people p ON p.id = r.person_id WHERE r.account_id = ? AND r.role != 'student' ORDER BY r.role, p.name").bind(account.id).all();
   const { results: students } = await env.DB.prepare("SELECT s.matric, s.level, p.name, p.email FROM students s JOIN people p ON p.id = s.person_id WHERE s.account_id = ? ORDER BY s.level, s.matric LIMIT 500").bind(account.id).all();
   const domainMatch = (email) => account.email_domain && email.toLowerCase().endsWith('@' + account.email_domain.toLowerCase());
   return view(ctx, 'People', '/people', html`<h1>People</h1><p>Join code: <strong>${account.join_code}</strong></p>
     <h2>Waiting for approval</h2>${pending.length ? html`<table><tr><th>Name</th><th>Email</th><th>As</th><th>Matric · level</th><th></th></tr>${pending.map((j) => html`<tr><td>${j.name}</td><td>${j.email}${domainMatch(j.email) ? html` <span class="tag">domain matches</span>` : ''}</td><td>${j.role}</td><td>${j.matric ? `${j.matric} · ${j.level}` : ''}</td>
       <td><form class="inline" method="post"><input type="hidden" name="request_id" value="${j.id}"><button name="action" value="approve">Approve</button> <button class="quiet" name="action" value="reject">Reject</button></form></td></tr>`)}</table>` : html`<p class="muted">No requests waiting.</p>`}
-    <h2>Staff and roles</h2><table><tr><th>Name</th><th>Email</th><th>Role</th><th></th></tr>${staff.map((s) => html`<tr><td>${s.name}</td><td>${s.email}</td><td>${ROLE_LABELS[s.role]}${s.scope ? ` (${s.scope} level)` : ''}</td>
+    <h2>Staff and roles</h2><table><tr><th>Name</th><th>Email</th><th>Phone</th><th>Role</th><th></th></tr>${staff.map((s) => html`<tr><td>${s.name}</td><td>${s.email}</td><td>${s.phone || ''}</td><td>${ROLE_LABELS[s.role]}${s.scope ? ` (${s.scope} level)` : ''}</td>
       <td><form class="inline" method="post"><input type="hidden" name="role_id" value="${s.id}"><input type="hidden" name="person_id" value="${s.person_id}"><input type="hidden" name="role" value="${s.role}"><button class="quiet" name="action" value="remove">Remove</button></form></td></tr>`)}</table>
     <h2>Add staff</h2><form class="box" method="post"><input type="hidden" name="action" value="role">
-      <div class="row"><label>Email (their Google account)<input type="email" name="email" required></label><label>Name<input name="name"></label></div>
+      <div class="row"><label>Email (their Google account)<input type="email" name="email" required></label><label>Name<input name="name"></label><label>Phone (optional)<input type="tel" name="phone" placeholder="+234 803 123 4567"></label></div>
       <div class="row"><label>Role<select name="role"><option value="lecturer">Lecturer</option><option value="level_adviser">Level adviser</option><option value="exam_officer">Exam officer</option><option value="hod">Head of Department</option><option value="admin">Account administrator</option></select></label>
       <label>Level (advisers)<select name="level">${[100, 200, 300, 400, 500].map((l) => html`<option>${l}</option>`)}</select></label></div><button>Add</button></form>
     <h2>Students (${students.length})</h2>${students.length ? html`<table><tr><th>Matric</th><th>Name</th><th>Level</th><th>Email</th></tr>${students.map((s) => html`<tr><td>${s.matric}</td><td>${s.name}</td><td>${s.level}</td><td class="muted">${s.email}</td></tr>`)}</table>` : html`<p class="muted">No students yet. Share the join code.</p>`}`);
