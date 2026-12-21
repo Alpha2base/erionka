@@ -38,7 +38,7 @@ export async function checkToken(env, token, now = Date.now()) {
   if (!m || !m.secret) return { error: 'This check-in was not found.' };
   if ((await qrSig(m.secret, mid, w)) !== t[3]) return { error: 'This code is not valid. Scan the code on the screen again.' };
   const iso = new Date(now).toISOString();
-  if (iso < m.opens_at || iso > m.closes_at) return { error: `Check-in for ${m.course_code} is closed.` };
+  if (iso < m.opens_at || iso >= m.closes_at) return { error: `Check-in for ${m.course_code} is closed.` };
   return { meeting: m, w };
 }
 
@@ -51,7 +51,7 @@ const pendingCookie = (request, value, maxAge = PENDING_MS / 1000) =>
 // { ok, already, course } or { ok:false, reason: 'new_phone'|'shared_phone'|'not_student'|'closed', error }.
 export async function checkinWithDevice(env, person, meeting, device, atIso, now = new Date()) {
   const at = atIso || now.toISOString();
-  if (at < meeting.opens_at || at > meeting.closes_at) return { ok: false, reason: 'closed', error: `Check-in for ${meeting.course_code} is closed.` };
+  if (at < meeting.opens_at || at >= meeting.closes_at) return { ok: false, reason: 'closed', error: `Check-in for ${meeting.course_code} is closed.` };
   const student = await env.DB.prepare("SELECT 1 FROM roles WHERE account_id = ? AND person_id = ? AND role = 'student'").bind(meeting.account_id, person.id).first();
   if (!student) return { ok: false, reason: 'not_student' };
 
@@ -159,7 +159,7 @@ export async function liveStatus(ctx, mid) {
   ]);
   return json({
     present: count.results[0].n,
-    open: new Date().toISOString() <= m.closes_at,
+    open: new Date().toISOString() < m.closes_at,
     closes: m.closes_at,
     recent: recent.results.map((r) => ({ i: initials(r.name), name: r.name.split(' ')[0] })),
     pending: pending.results.map((r) => ({ device: r.id, person: r.person_id, name: r.name, matric: r.matric, at: r.created_at })),

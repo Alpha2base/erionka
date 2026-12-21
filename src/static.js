@@ -6,16 +6,16 @@ export const MANIFEST = JSON.stringify({
   short_name: 'Erionka',
   start_url: '/me',
   display: 'standalone',
-  background_color: '#f6f7f8',
-  theme_color: '#1f6feb',
+  background_color: '#eef1f8',
+  theme_color: '#3b5bfd',
   icons: [{ src: '/icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' }],
 });
 
-export const ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#1f6feb"/><text x="32" y="44" font-family="system-ui,sans-serif" font-size="34" font-weight="700" text-anchor="middle" fill="#fff">E</text></svg>`;
+export const ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3b5bfd"/><stop offset="1" stop-color="#8b5cf6"/></linearGradient></defs><rect width="64" height="64" rx="14" fill="url(#g)"/><text x="32" y="44" font-family="system-ui,sans-serif" font-size="34" font-weight="700" text-anchor="middle" fill="#fff">E</text></svg>`;
 
 // Network first; when offline, fall back to the last copy of the page (so /checkin opens without data).
 export const SERVICE_WORKER = `
-const CACHE = 'erionka-v1';
+const CACHE = 'erionka-v2';
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['/checkin', '/app.js']).catch(() => {}))); self.skipWaiting(); });
 self.addEventListener('activate', (e) => { e.waitUntil(self.clients.claim()); });
 self.addEventListener('fetch', (e) => {
@@ -60,4 +60,87 @@ export const APP_JS = `
   }
   window.addEventListener('online', flush);
   flush();
+})();
+// Interface motion: 3D tilt on cards, the landing scene that turns when dragged, numbers that count up,
+// sections that rise into view, and a ripple on buttons. All of it stops when the phone asks for reduced motion.
+(function () {
+  var still = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  // Cheap phones and data-saver mode get the light version: no moving background, no page-entry animation.
+  var conn = navigator.connection || {};
+  if (conn.saveData || (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4) || (navigator.deviceMemory && navigator.deviceMemory <= 2)) document.documentElement.classList.add('lite');
+  var fine = window.matchMedia && matchMedia('(pointer: fine)').matches;
+  function each(sel, fn) { Array.prototype.forEach.call(document.querySelectorAll(sel), fn); }
+
+  document.addEventListener('pointerdown', function (e) {
+    var b = e.target.closest && e.target.closest('button, .btn');
+    if (!b || still) return;
+    var r = b.getBoundingClientRect(), s = Math.max(r.width, r.height), i = document.createElement('span');
+    i.className = 'ripple'; i.style.width = i.style.height = s + 'px';
+    i.style.left = (e.clientX - r.left - s / 2) + 'px'; i.style.top = (e.clientY - r.top - s / 2) + 'px';
+    b.appendChild(i); setTimeout(function () { i.remove(); }, 650);
+  });
+
+  if (fine && !still) each('.card, [data-tilt]', function (el) {
+    var max = el.hasAttribute('data-tilt') ? 10 : 6;
+    el.addEventListener('pointermove', function (e) {
+      var r = el.getBoundingClientRect(), x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+      el.style.setProperty('--ry', ((x - 0.5) * max * 2).toFixed(2) + 'deg');
+      el.style.setProperty('--rx', ((0.5 - y) * max * 2).toFixed(2) + 'deg');
+      el.style.setProperty('--mx', (x * 100).toFixed(1) + '%'); el.style.setProperty('--my', (y * 100).toFixed(1) + '%');
+    });
+    el.addEventListener('pointerleave', function () { el.style.setProperty('--rx', '0deg'); el.style.setProperty('--ry', '0deg'); });
+  });
+
+  var seen = 'IntersectionObserver' in window ? new IntersectionObserver(function (list) {
+    list.forEach(function (en) { if (en.isIntersecting) { en.target.classList.add('in'); seen.unobserve(en.target); } });
+  }, { threshold: 0.15 }) : null;
+  each('.reveal', function (el, i) { el.style.transitionDelay = (i % 4) * 70 + 'ms'; if (seen) seen.observe(el); else el.classList.add('in'); });
+
+  each('.card .v', function (el) {
+    if (still) return; var m = /^(\\d+)/.exec(el.textContent.trim()); if (!m || el.children.length) return;
+    var end = Number(m[1]); if (!end) return;
+    var t0 = null, rest = el.textContent.trim().slice(m[1].length);
+    function step(t) { if (!t0) t0 = t; var k = Math.min(1, (t - t0) / 900), e = 1 - Math.pow(1 - k, 3);
+      el.textContent = Math.round(end * e) + rest; if (k < 1) requestAnimationFrame(step); }
+    requestAnimationFrame(step);
+  });
+
+  var scene = document.getElementById('scene'), world = document.getElementById('world');
+  if (scene && world) {
+    var panels = scene.querySelectorAll('.panel'), core = scene.querySelector('.core');
+    var rx = -18, ry = -24, vx = 0, vy = 0.08, drag = null, tx = 0, ty = 0;
+    // The rings turn in CSS 3D; the cards are placed by hand so they always face the viewer and never cut through each other.
+    function place() {
+      var R = Math.min(240, scene.clientWidth * 0.36), cx = Math.cos(rx * Math.PI / 180), sx = Math.sin(rx * Math.PI / 180);
+      world.style.setProperty('--rx', rx.toFixed(2) + 'deg'); world.style.setProperty('--ry', (ry + ty).toFixed(2) + 'deg');
+      Array.prototype.forEach.call(panels, function (el) {
+        var a = (Number(el.getAttribute('data-a')) + ry + ty) * Math.PI / 180, x = Math.sin(a) * R, z0 = Math.cos(a) * R;
+        var y = -z0 * sx * 1.8, z = z0 * cx;
+        el.style.transform = 'translate3d(' + x.toFixed(1) + 'px,' + y.toFixed(1) + 'px,' + z.toFixed(1) + 'px)';
+        el.style.zIndex = String(Math.round(z + 1000));
+        el.style.opacity = (0.55 + 0.45 * (z / R + 1) / 2).toFixed(2);
+      });
+      if (core) core.style.zIndex = '1000';
+    }
+    place();
+    if (still) return;
+    scene.addEventListener('pointerdown', function (e) { drag = { x: e.clientX, y: e.clientY }; vy = 0; vx = 0; scene.setPointerCapture(e.pointerId); });
+    scene.addEventListener('pointermove', function (e) {
+      if (drag) { vy = (e.clientX - drag.x) * 0.35; vx = -(e.clientY - drag.y) * 0.2; drag = { x: e.clientX, y: e.clientY }; ry += vy; rx += vx; }
+      else if (fine) { var r = scene.getBoundingClientRect(); tx = ((e.clientY - r.top) / r.height - 0.5) * -10; ty = ((e.clientX - r.left) / r.width - 0.5) * 14; }
+    });
+    function end() { drag = null; }
+    scene.addEventListener('pointerup', end); scene.addEventListener('pointercancel', end);
+    scene.addEventListener('pointerleave', function () { tx = ty = 0; });
+    // Only animate while the scene is on screen and the tab is visible, to spare the battery.
+    var onScreen = true;
+    if ('IntersectionObserver' in window) new IntersectionObserver(function (l) { onScreen = l[0].isIntersecting; }).observe(scene);
+    (function loop() {
+      if (!onScreen || document.hidden) { requestAnimationFrame(loop); return; }
+      if (!drag) { vy = vy * 0.95 + 0.12 * 0.05; ry += vy; rx += (-18 + tx - rx) * 0.04; }
+      rx = Math.max(-40, Math.min(25, rx));
+      place();
+      requestAnimationFrame(loop);
+    })();
+  }
 })();`;
