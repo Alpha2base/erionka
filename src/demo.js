@@ -3,6 +3,7 @@
 
 import { html, nowIso, randomId, redirect, HttpError } from './util.js';
 import { page } from './layout.js';
+import { icon } from './dashboard.js';
 import { signSession, sessionCookie, safeNext } from './auth.js';
 
 export const DEMO_SLUG = 'demo-computer-science';
@@ -222,12 +223,30 @@ export async function ensureDemoExtras(env) {
   }
 }
 
+// What each demo person is there to show, with the icon used on their tile.
+const PERSONA_TILES = {
+  hod: { ic: 'flag', tone: '', what: 'Whole department: dashboard tiles, analytics with filters, clashes, semester dates, course types.' },
+  admin: { ic: 'people', tone: '', what: 'Students, join requests, staff directory, timetable and course set-up.' },
+  coordinator: { ic: 'chart', tone: '', what: 'Oversight of every course: reports, registers and assessment progress.' },
+  lecturer: { ic: 'finger', tone: 'warn', what: 'Take attendance by QR, typed code or by hand; student lists; marking.' },
+  student: { ic: 'user', tone: '', what: 'Register or drop courses (C, E, O), check in, assessments, my progress.' },
+  newstudent: { ic: 'check', tone: '', what: 'A brand-new account with no department, to try first-scan registration.' },
+};
+
 export function demoPage(ctx) {
   if (ctx.env.DEMO_MODE !== '1') throw new HttpError(404, 'Not found');
-  return page({ title: 'Demo', person: ctx.person, body: html`<h1>Try the pilot demo</h1>
+  const people = [...Object.entries(PERSONAS).map(([k, p]) => [k, p.name]), ['newstudent', 'New student (no department yet)']];
+  return page({ title: 'Demo', person: ctx.person, body: html`<div class="dash"><h1>Try the pilot demo</h1>
     <p>A sample Computer Science department with 40 students at 300 level, six courses, a timetable (with one clash on purpose), attendance, quizzes and marks. Everything is made up. Pick who to be:</p>
-    <table>${Object.entries(PERSONAS).map(([k, p]) => html`<tr><td>${p.name}</td><td><form class="inline" method="post" action="/auth/demo"><input type="hidden" name="as" value="${k}"><button>Sign in as ${k}</button></form></td></tr>`)}</table>
-    <p class="muted">Changes you make in the demo are visible to other visitors.</p>` });
+    <div class="tiles demo-tiles">${people.map(([k, name]) => {
+      const t = PERSONA_TILES[k];
+      return html`<form class="tile ${t.tone ? `t-${t.tone}` : ''}" method="post" action="/auth/demo" data-tilt>
+        <input type="hidden" name="as" value="${k}">
+        <span class="ti">${icon(t.ic)}</span><b class="tl">${name}</b><small>${t.what}</small>
+        <button>Sign in as ${k}</button></form>`;
+    })}</div>
+    <p class="muted">New in the demo: a dashboard of tiles, Back and Home on every page, three ways to take attendance, compulsory, elective and optional courses, and analytics you can filter and export.</p>
+    <p class="muted">Changes you make in the demo are visible to other visitors.</p></div>` });
 }
 
 export async function demoSignIn(ctx) {
