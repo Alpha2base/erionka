@@ -3,6 +3,7 @@
 
 import { html, form, redirect, nowIso, isIsoDate, fmtDate, fmtTime, HttpError, parseLevel, levelInput, LEVEL_ERROR } from './util.js';
 import { page } from './layout.js';
+import { tzOf, localNow } from './tz.js';
 import { slotsFor, studentRecord, myCourseIds } from './data.js';
 
 const need = (ok, msg = 'You do not have access to this page.') => { if (!ok) throw new HttpError(403, msg); };
@@ -94,7 +95,7 @@ export async function calendar(ctx) {
   const { env, account, access, person, request, url } = ctx;
   need(access.member);
   if (request.method === 'POST') return addEvent(ctx);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localNow(tzOf(ctx.account)).date;
   const view = ['month', 'week', 'day'].includes(url.searchParams.get('view')) ? url.searchParams.get('view') : 'month';
   const date = isIsoDate(url.searchParams.get('date')) ? url.searchParams.get('date') : today;
   const level = url.searchParams.get('level') || '';

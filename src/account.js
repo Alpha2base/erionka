@@ -10,6 +10,7 @@ import { materialsSection, courseRights } from './teaching.js';
 import { takeForm, MODES } from './attendance.js';
 import { dashboard } from './dashboard.js';
 import { wantExport, exportBar, exportResponse } from './export.js';
+import { tzOf, localNow, localStamp } from './tz.js';
 import { findClashes, clashesFor, describeClash } from './timetable.js';
 
 export const CATEGORIES = { C: 'Compulsory', E: 'Elective', O: 'Optional' };
@@ -42,7 +43,7 @@ export async function overview(ctx) {
 
   if (access.student) {
     const me = await studentRecord(env, account.id, person.id);
-    const today = ((new Date().getUTCDay() + 6) % 7) + 1;
+    const today = localNow(tzOf(account)).weekday;
     const slots = (await slotsFor(env, account.id, sem?.id)).filter((s) => s.day === today);
     const { results: reg } = await env.DB.prepare('SELECT course_id FROM registrations WHERE account_id = ? AND person_id = ?').bind(account.id, person.id).all();
     const mineIds = new Set(reg.map((r) => r.course_id));
@@ -281,7 +282,7 @@ export async function courseDetail(ctx, courseId) {
     ${students.length ? exportBar(url, 'Download class list') : ''}
     ${students.length ? html`<table><tr><th>Matric</th><th>Name</th><th>Attended</th><th>Rate</th></tr>${students.map((s) => html`<tr><td>${s.matric || ''}</td><td>${s.name}</td><td>${s.attended} of ${total}</td><td class="${total && pct(s.attended) < 75 ? 'bad' : ''}">${pct(s.attended)}%</td></tr>`)}</table>
       <p class="muted">Red: below the 75% usually needed to sit the exam.</p>` : html`<p class="muted">No students registered.</p>`}
-    <h2>Classes</h2>${meetings.length ? html`<table><tr><th>Date</th><th>How</th><th>Code</th><th>Present</th><th></th></tr>${meetings.map((m) => html`<tr><td>${m.opens_at.slice(0, 16).replace('T', ' ')} UTC</td><td>${MODES[m.mode] || 'Typed code'}</td><td>${m.mode === 'manual' ? '–' : m.code}</td><td>${m.present} of ${students.length}</td>
+    <h2>Classes</h2>${meetings.length ? html`<table><tr><th>Date</th><th>How</th><th>Code</th><th>Present</th><th></th></tr>${meetings.map((m) => html`<tr><td>${localStamp(m.opens_at, tzOf(account))}</td><td>${MODES[m.mode] || 'Typed code'}</td><td>${m.mode === 'manual' ? '–' : m.code}</td><td>${m.present} of ${students.length}</td>
       <td><a class="btn quiet small" href="/a/${account.slug}/meetings/${m.id}">Register</a></td></tr>`)}</table>` : html`<p class="muted">None yet.</p>`}`);
   }
   return view(ctx, c.code, '/courses', html`<p class="crumbs"><a href="/a/${account.slug}/courses">Courses</a></p><h1>${c.code} · ${c.title}</h1>${parts}`);

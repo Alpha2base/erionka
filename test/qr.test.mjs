@@ -160,3 +160,27 @@ test('a meeting is closed from the very millisecond it closes', async () => {
   const r = await checkinWithDevice({}, { id: 'p' }, meeting, { hash: 'd' }, meeting.closes_at);
   assert.equal(r.reason, 'closed');
 });
+
+test('a student not on the course still checks in; lecturers are told and review them', async () => {
+  const { env, phone } = setup();
+  const lecturer = phone();
+  const { token, mid } = await openQr(env, lecturer);
+  const p = phone();
+  await p.go('/q/' + (await token()));
+  await p.go('/auth/demo', { method: 'POST', form: { as: 'newstudent', next: '/q/done' } });
+  const done = await p.go('/q/done', { method: 'POST', form: { matric: 'CSC/2023/777', level: '300' } });
+  assert.match(done.text, /You are checked in/);
+  const reg = await env.DB.prepare("SELECT r.person_id, r.review FROM registrations r JOIN students s ON s.person_id = r.person_id WHERE r.course_id = 9203 AND s.matric = 'CSC/2023/777'").first();
+  assert.equal(reg.review, 'new');
+  assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM checkins WHERE meeting_id = ?').bind(mid).first()).n, 1);
+  // The module leader has a notice and a dashboard tile, and reviews them.
+  const note = await env.DB.prepare("SELECT * FROM notifications WHERE person_id = 'demo-lecturer' AND kind = 'joiner'").first();
+  assert.match(note.body, /joined CSC 301 by scanning/);
+  assert.match((await lecturer.req(`/a/${SLUG}`)).text, /New in class/);
+  const page = await lecturer.req(`/a/${SLUG}/joiners`);
+  assert.match(page.text, /CSC\/2023\/777/);
+  await lecturer.req(`/a/${SLUG}/joiners`, { method: 'POST', form: { action: 'pending', pick: `9203:${reg.person_id}` } });
+  assert.equal((await env.DB.prepare('SELECT review FROM registrations WHERE course_id = 9203 AND person_id = ?').bind(reg.person_id).first()).review, 'pending');
+  await lecturer.req(`/a/${SLUG}/joiners`, { method: 'POST', form: { action: 'confirm', pick: `9203:${reg.person_id}` } });
+  assert.equal((await env.DB.prepare('SELECT review FROM registrations WHERE course_id = 9203 AND person_id = ?').bind(reg.person_id).first()).review, null);
+});

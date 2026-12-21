@@ -19,6 +19,8 @@ import { scan, done, livePage, liveStatus, closeMeeting, decideDevice } from './
 import { personFromDevice } from './auth.js';
 import { demoPage, demoSignIn } from './demo.js';
 import { MANIFEST, ICON, SERVICE_WORKER, APP_JS } from './static.js';
+import { accountSettings, joiners, privacyPage, savePlatformPrivacy, saveProfile } from './settings.js';
+import { notificationsPage } from './notify.js';
 
 const SECURITY_HEADERS = {
   'x-content-type-options': 'nosniff',
@@ -68,8 +70,12 @@ async function route(request, env) {
   if (path === '/auth/demo' && method === 'POST') return demoSignIn(ctx);
   if (path === '/demo') return demoPage(ctx);
   if (path === '/logout' && method === 'POST') return redirect('/', 303, { 'set-cookie': clearCookie(request) });
-  if (path === '/privacy') return privacy(ctx);
+  if (path === '/privacy') return privacyPage(ctx);
+  const pv = /^\/privacy\/([a-z0-9-]+)$/.exec(path);
+  if (pv) return privacyPage(ctx, pv[1]);
   if (path === '/me/phone' && method === 'POST') return savePhone(ctx);
+  if (path === '/me/settings' && method === 'POST') return saveProfile(ctx);
+  if (path === '/owner/privacy' && method === 'POST') return savePlatformPrivacy(ctx);
   if (path === '/me') return me(ctx);
   if (path === '/new') return openAccount(ctx);
   if (path === '/join') return join(ctx);
@@ -97,6 +103,9 @@ async function route(request, env) {
     if (rest === '/attendance') return attendancePage(actx);
     if (rest === '/staff') return directory(actx);
     if (rest === '/assessments') return assessments(actx);
+    if (rest === '/settings') return accountSettings(actx);
+    if (rest === '/notifications') return notificationsPage(actx);
+    if (rest === '/joiners') return joiners(actx);
     const as = /^\/assessments\/(\d+)(\/marks)?$/.exec(rest);
     if (as) { if (!access.member) throw new HttpError(403, 'You are not a member of this account.'); return as[2] ? marks(actx, Number(as[1])) : assessment(actx, Number(as[1])); }
     const c = /^\/courses\/(\d+)(\/checkin|\/materials|\/attendance)?$/.exec(rest);
@@ -113,13 +122,6 @@ async function route(request, env) {
     if (rest === '/devices' && method === 'POST') return decideDevice(actx);
   }
   throw new HttpError(404, 'Page not found.');
-}
-
-function privacy(ctx) {
-  return page({ title: 'Privacy', person: ctx.person, body: html`<h1>Privacy</h1>
-    <p>Each university, faculty or department decides what information about its staff and students is held here and is the data controller for it; the platform stores and handles it on their instructions. Files stay in each account's own Google Drive; this site stores only links.</p>
-    <p>We collect your name, email address and profile picture from Google sign-in, and the academic records your institution keeps here (courses, timetable, attendance). We do not sell data or show advertising.</p>
-    <p class="muted">Pilot notice: this is a pilot. The full privacy policy will be published here before any real department's data is added.</p>` });
 }
 
 export default {

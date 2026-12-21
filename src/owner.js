@@ -4,6 +4,7 @@ import { html, form, redirect, nowIso, fmtDate, HttpError } from './util.js';
 import { page } from './layout.js';
 import { isOwner } from './auth.js';
 import { audit } from './data.js';
+import { platformPrivacy, platformPrivacyForm } from './settings.js';
 
 export async function ownerConsole(ctx) {
   const { env, person, request, url } = ctx;
@@ -40,5 +41,6 @@ export async function ownerConsole(ctx) {
       <td><form class="inline" method="post"><input type="hidden" name="account_id" value="${a.id}">${a.verified
         ? html`<button class="quiet" name="action" value="unverify">Unverify</button>`
         : html`<input type="number" name="cap" value="1000" min="50" style="width:90px" aria-label="Student limit"> <button name="action" value="verify">Verify</button>`}</form></td></tr>`)}</table>
-    <p class="muted">Verify only after checking the official email domain or a signed letter from the HOD or registrar.</p>` });
+    <p class="muted">Verify only after checking the official email domain or a signed letter from the HOD or registrar.</p>
+    ${platformPrivacyForm(await platformPrivacy(env))}` });
 }

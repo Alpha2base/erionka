@@ -5,6 +5,8 @@ import { html, raw, fmtTime } from './util.js';
 import { slotsFor, myCourseIds } from './data.js';
 import { findClashes } from './timetable.js';
 import { GUIDE, guideRoleFor } from './guide.js';
+import { tzOf, localNow } from './tz.js';
+import { unreadCount } from './notify.js';
 
 // Small line icons (24x24, stroke), drawn inline so there is nothing extra to download.
 const ICONS = {
@@ -19,14 +21,16 @@ const ICONS = {
   flag: '<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>',
   alert: '<path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18h.01"/>',
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  bell: '<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20a2 2 0 0 0 4 0"/>',
+  shield: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/>',
 };
 export const icon = (name) => raw(`<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`);
 
 const tile = ({ href, ic, label, value, sub = '', tone = '' }) => html`<a class="tile ${tone ? `t-${tone}` : ''}" href="${href}" data-tilt>
   <span class="ti">${icon(ic)}</span><span class="tl">${label}</span><b class="tv">${value}</b><small>${sub}</small></a>`;
 
-function greeting(name) {
-  const h = (new Date().getUTCHours() + 1) % 24; // West Africa Time
+function greeting(name, h) {
   const part = h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
   return `${part}, ${String(name || '').replace(/\s*\(.*\)$/, '').split(/\s+/).filter((w) => !/^(dr|prof|mr|mrs|ms|miss)\.?$/i.test(w))[0] || 'there'}`;
 }
@@ -35,9 +39,10 @@ export async function dashboard(ctx, sem) {
   const { env, account, access, person } = ctx;
   const base = `/a/${account.slug}`;
   const now = new Date();
-  const today = now.toISOString().slice(0, 10);
+  const local = localNow(tzOf(account), now);   // the account's own time zone (set from its country)
+  const today = local.date;
   const in7 = new Date(now.getTime() + 7 * 864e5).toISOString();
-  const weekday = ((now.getUTCDay() + 6) % 7) + 1;
+  const weekday = local.weekday;
 
   // Semester progress.
   let progress = '';
@@ -61,14 +66,16 @@ export async function dashboard(ctx, sem) {
   const allSlots = await slotsFor(env, account.id, sem?.id);
   const slots = allSlots.filter((s) => mineOrAll(s.course_id) && (s.on_date ? s.on_date === today : s.day === weekday));
   slots.sort((a, b) => a.start_min - b.start_min);
-  const nowMin = (now.getUTCHours() + 1) * 60 + now.getUTCMinutes();
+  const nowMin = local.min;
   const next = slots.find((s) => s.end_min > nowMin);
   const events = (await env.DB.prepare(`SELECT COUNT(*) AS n FROM events WHERE account_id = ? AND end_date >= ? AND start_date <= ? ${access.staff ? '' : "AND visibility != 'staff'"}`)
     .bind(account.id, today, in7.slice(0, 10)).first()).n;
 
   const role = guideRoleFor(access);
+  const unread = await unreadCount(env, account.id, person.id);
   const tiles = [
     { href: `/guide?role=${role}`, ic: 'book', label: 'How to use', value: `${GUIDE[role].steps.length} steps`, sub: 'guide and PDF manual' },
+    { href: `${base}/notifications`, ic: 'bell', label: 'Notifications', value: unread, sub: unread ? 'unread' : 'all read', tone: unread ? 'warn' : '' },
     { href: `${base}/timetable`, ic: 'clock', label: 'Today', value: slots.length, sub: next ? `Next: ${next.code} ${fmtTime(next.start_min)}` : slots.length ? 'Done for the day' : 'No classes' },
     { href: `${base}/calendar`, ic: 'calendar', label: 'Calendar', value: events, sub: 'events in 7 days' },
   ];
@@ -103,6 +110,18 @@ export async function dashboard(ctx, sem) {
       { href: `${base}/reports`, ic: 'chart', label: 'Analytics', value: raw('&rarr;'), sub: 'grades, attendance, at risk' },
     );
     if (ids.teach.size) tiles.push({ href: `${base}/courses?show=teach`, ic: 'finger', label: 'Take attendance', value: raw('&rarr;'), sub: 'QR, typed code or by hand', tone: 'go' });
+    // Moderation waiting for this person: exams for the HOD (or an admin where there is no HOD), other
+    // assessments for anyone else on the course's teaching team.
+    const [{ results: waiting }, heads, review] = await env.DB.batch([
+      env.DB.prepare("SELECT id, course_id, kind, moderation_by FROM assessments WHERE account_id = ? AND moderation = 'requested'").bind(account.id),
+      env.DB.prepare("SELECT SUM(role = 'hod') AS hods FROM roles WHERE account_id = ?").bind(account.id),
+      env.DB.prepare("SELECT course_id, review FROM registrations WHERE account_id = ? AND review IS NOT NULL").bind(account.id),
+    ]);
+    const isHead = access.has('hod') || (access.has('admin') && !heads.results[0]?.hods);
+    const toModerate = waiting.filter((a) => a.moderation_by !== person.id && (a.kind === 'exam' ? isHead : ids.teach.has(a.course_id) || ids.moderate.has(a.course_id) || isHead)).length;
+    tiles.push({ href: `${base}/assessments`, ic: 'shield', label: 'To moderate', value: toModerate, sub: toModerate ? 'waiting for you' : 'nothing waiting', tone: toModerate ? 'warn' : '' });
+    const fresh = review.results.filter((r) => r.review === 'new' && (teachAll || ids.teach.has(r.course_id))).length;
+    if (fresh || ids.teach.size || teachAll) tiles.push({ href: `${base}/joiners`, ic: 'user', label: 'New in class', value: fresh, sub: fresh ? 'joined by scanning: review them' : 'no one new', tone: fresh ? 'warn' : '' });
   }
   if (access.lecturer && !access.manage) {
     const n = (await env.DB.prepare("SELECT COUNT(*) AS n FROM join_requests WHERE account_id = ? AND status = 'pending' AND role = 'student'").bind(account.id).first()).n;
@@ -118,9 +137,10 @@ export async function dashboard(ctx, sem) {
       { href: `${base}/people`, ic: 'user', label: 'Join requests', value: m.pending, sub: 'waiting for approval', tone: m.pending ? 'warn' : '' },
     );
   }
+  if (access.manage) tiles.push({ href: `${base}/settings`, ic: 'gear', label: 'Settings', value: raw('&rarr;'), sub: 'country, time zone, privacy notice' });
   if (access.setsDates) tiles.push({ href: `${base}/semester`, ic: 'flag', label: 'Semester dates', value: sem ? raw('&check;') : '!', sub: sem ? 'set' : 'not set yet', tone: sem ? '' : 'bad' });
   tiles.push({ href: `${base}/staff`, ic: 'people', label: 'Staff', value: raw('&rarr;'), sub: 'directory' });
 
-  return html`<section class="dash"><div class="hello"><h1>${greeting(person.name)}</h1><p class="muted">${account.name}</p></div>${progress}
+  return html`<section class="dash"><div class="hello"><h1>${greeting(person.name, local.hour)}</h1><p class="muted">${account.name}</p></div>${progress}
     <div class="tiles">${tiles.map(tile)}</div></section>`;
 }

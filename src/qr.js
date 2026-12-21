@@ -13,6 +13,8 @@
 
 import { html, raw, nowIso, randomId, shortCode, form, json, redirect, HttpError, parseLevel, levelInput } from './util.js';
 import { page } from './layout.js';
+import { tzOf, tzShort, localTime } from './tz.js';
+import { notifyMany } from './notify.js';
 import {
   hmacHex, signValue, readValue, getCookie, deviceOf, newDevice, deviceCookie, googleConfigured,
 } from './auth.js';
@@ -78,11 +80,21 @@ export async function checkinWithDevice(env, person, meeting, device, atIso, now
     return { ok: false, reason: 'new_phone', error: 'This is a new phone for your account. See your lecturer: they approve it on their screen, then scan again.' };
   }
 
-  // Registered for the course? A student who scans in class is added to it.
-  await env.DB.prepare('INSERT OR IGNORE INTO registrations (course_id, person_id, account_id) VALUES (?, ?, ?)').bind(meeting.course_id, person.id, meeting.account_id).run();
+  // Registered for the course? A student who scans in class is still added to it, marked 'new' so the
+  // course's lecturers see them on their dashboard and confirm, keep pending, or remove them.
+  const joined = await env.DB.prepare("INSERT OR IGNORE INTO registrations (course_id, person_id, account_id, review, joined_at) VALUES (?, ?, ?, 'new', ?)").bind(meeting.course_id, person.id, meeting.account_id, now.toISOString()).run();
+  if (joined.meta.changes) await tellTeachers(env, meeting, `${person.name} joined ${meeting.course_code} by scanning in class. Confirm them as a student, keep them pending, or remove them.`, 'joiner');
   const r = await env.DB.prepare("INSERT OR IGNORE INTO checkins (meeting_id, person_id, account_id, at, received_at, offline, device, method) VALUES (?, ?, ?, ?, ?, 0, ?, 'scan')")
     .bind(meeting.id, person.id, meeting.account_id, at, now.toISOString(), device.hash).run();
   return { ok: true, already: r.meta.changes === 0, course: meeting.course_code };
+}
+
+// Tells a course's module leader and lecturers (in their inbox).
+export async function tellTeachers(env, meeting, body, kind) {
+  const { results } = await env.DB.prepare(`SELECT lecturer_id AS id FROM courses WHERE id = ? AND account_id = ? AND lecturer_id IS NOT NULL
+    UNION SELECT person_id FROM course_staff WHERE course_id = ? AND account_id = ? AND role = 'lecturer'`).bind(meeting.course_id, meeting.account_id, meeting.course_id, meeting.account_id).all();
+  const slug = meeting.slug || (await env.DB.prepare('SELECT slug FROM accounts WHERE id = ?').bind(meeting.account_id).first())?.slug;
+  await notifyMany(env, meeting.account_id, results.map((r) => r.id), kind, body, `/a/${slug}/joiners`);
 }
 
 // ---------------------------------------------------------------- lecturer side
@@ -209,7 +221,7 @@ export async function done(ctx) {
   const { env, request } = ctx;
   const p = await readValue(env, getCookie(request, PENDING));
   if (!p) return result(ctx, { ok: false, title: 'Scan again', error: 'Scan the code on the screen to check in.' });
-  const m = await env.DB.prepare("SELECT m.*, c.code AS course_code, c.title AS course_title, a.slug, a.name AS account_name, a.student_cap FROM meetings m JOIN courses c ON c.id = m.course_id JOIN accounts a ON a.id = m.account_id WHERE m.id = ?").bind(p.mid).first();
+  const m = await env.DB.prepare("SELECT m.*, c.code AS course_code, c.title AS course_title, a.slug, a.name AS account_name, a.student_cap, a.timezone FROM meetings m JOIN courses c ON c.id = m.course_id JOIN accounts a ON a.id = m.account_id WHERE m.id = ?").bind(p.mid).first();
   if (!m) return result(ctx, { ok: false, title: 'Scan again', error: 'This check-in was not found.' });
 
   const cookies = [];
@@ -228,7 +240,8 @@ export async function done(ctx) {
     const taken = await env.DB.prepare('SELECT person_id FROM students WHERE account_id = ? AND matric = ?').bind(m.account_id, matric).first();
     if (taken && taken.person_id !== person.id) return registerPage(ctx, person, m, 'That matric number is already registered to another student. See your lecturer.');
     if ((await studentCount(env, m.account_id)) >= m.student_cap) {
-      await env.DB.prepare("INSERT OR IGNORE INTO join_requests (account_id, person_id, role, matric, level, status, created_at) VALUES (?, ?, 'student', ?, ?, 'pending', ?)").bind(m.account_id, person.id, matric, level, nowIso()).run();
+      const jr = await env.DB.prepare("INSERT OR IGNORE INTO join_requests (account_id, person_id, role, matric, level, status, created_at) VALUES (?, ?, 'student', ?, ?, 'pending', ?)").bind(m.account_id, person.id, matric, level, nowIso()).run();
+      if (jr.meta.changes) await tellTeachers(env, m, `${person.name} (${matric}) tried to join ${m.course_code} in class, but the department is at its student limit. Their request is waiting on Join requests.`, 'join_request');
       return result(ctx, { ok: false, title: 'Waiting for approval', error: `${m.account_name} has reached its student limit, so your request was sent to the department. See your lecturer.` }, cookies);
     }
     await env.DB.batch([
@@ -244,7 +257,7 @@ export async function done(ctx) {
   const r = await checkinWithDevice(env, person, m, device, p.at);
   if (r.ok) cookies.push(pendingCookie(request, '', 0));
   return result(ctx, r.ok
-    ? { ok: true, title: r.already ? 'Already checked in' : 'You are checked in', course: m.course_code, courseTitle: m.course_title, name: person.name }
+    ? { ok: true, title: r.already ? 'Already checked in' : 'You are checked in', tz: tzOf(m), course: m.course_code, courseTitle: m.course_title, name: person.name }
     : { ok: false, title: r.reason === 'new_phone' ? 'See your lecturer' : r.reason === 'shared_phone' ? 'Use your own phone' : 'Not checked in', error: r.error, phone: r.reason === 'new_phone' }, cookies);
 }
 
@@ -279,7 +292,7 @@ function result(ctx, r, cookies = []) {
         <div class="coin" aria-hidden="true"><div class="face front"><svg viewBox="0 0 52 52"><circle class="c" cx="26" cy="26" r="24"/><path class="t" d="M14 27l8 8 16-17"/></svg></div><div class="face back"></div></div>
         <div class="burst" aria-hidden="true">${raw(Array.from({ length: 14 }, (_, i) => `<i style="--a:${i * (360 / 14)}deg;--d:${(i % 4) * 40}ms"></i>`).join(''))}</div>
         <h1>${r.title}</h1><p class="big-course">${r.course}</p><p class="muted">${r.courseTitle}</p>
-        <p class="stamp">${r.name} &middot; ${new Date().toISOString().slice(11, 16)} UTC</p></section>`
+        <p class="stamp">${r.name} &middot; ${localTime(new Date().toISOString(), r.tz || tzOf(null))} ${tzShort(r.tz || tzOf(null))}</p></section>`
     : html`<section class="qr-card warn"><div class="warn-icon" aria-hidden="true">${r.phone ? raw('&#128241;') : '!'}</div><h1>${r.title}</h1><p>${r.error}</p>
         ${r.phone ? html`<p class="muted">Show this screen to your lecturer. Once they approve the phone, scan the code again.</p>` : ''}</section>`;
   const res = page({ title: r.title, person: ctx.person, body });

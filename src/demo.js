@@ -178,6 +178,16 @@ export function demoExtrasSql(now = nowIso()) {
     ...inserts('assessments', ['id', 'account_id', 'course_id', 'kind', 'title', 'instructions', 'mode', 'max_score', 'weight', 'opens_at', 'due_at', 'time_limit_min', 'shuffle', 'published', 'released', 'created_by', 'created_at'], asm),
     ...inserts('questions', ['id', 'account_id', 'assessment_id', 'position', 'type', 'prompt', 'options', 'answer', 'points', 'required'], qs),
     ...inserts('submissions', ['account_id', 'assessment_id', 'person_id', 'status', 'answers', 'link', 'auto_score', 'score', 'feedback', 'started_at', 'submitted_at', 'marked_by', 'marked_at'], subs),
+    // Moderation: released results were moderated; the CSC 311 quiz waits for another tutor on its team.
+    `UPDATE assessments SET moderation = 'approved', moderated_by = 'demo-hod', moderated_at = ${lit(now)} WHERE account_id = ${lit(A)} AND released = 1`,
+    `UPDATE assessments SET moderation = 'requested', moderation_by = 'demo-lecturer-2' WHERE account_id = ${lit(A)} AND id = 9507`,
+    ...inserts('notifications', ['account_id', 'person_id', 'kind', 'body', 'link', 'created_at'], [
+      [A, 'demo-lecturer', 'moderation', 'Prof Bayo Ade asks you to moderate CSC 311 Quiz 1: The OSI model.', `/a/${DEMO_SLUG}/assessments/9507`, now],
+      [A, 'demo-hod', 'moderation', 'Prof Bayo Ade asks you to moderate CSC 311 Quiz 1: The OSI model.', `/a/${DEMO_SLUG}/assessments/9507`, now],
+      [A, 'demo-lecturer', 'joiner', 'Two students joined CSC 301 by scanning in class. Confirm them as students, keep them pending, or remove them.', `/a/${DEMO_SLUG}/joiners`, now],
+    ]),
+    // Two students joined CSC 301 by scanning in class and wait for the lecturer's review.
+    `UPDATE registrations SET review = 'new', joined_at = ${lit(now)} WHERE account_id = ${lit(A)} AND course_id = 9203 AND person_id IN (SELECT person_id FROM registrations WHERE account_id = ${lit(A)} AND course_id = 9203 AND person_id <> 'demo-student-1' ORDER BY person_id DESC LIMIT 2)`,
   ];
 }
 

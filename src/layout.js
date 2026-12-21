@@ -215,7 +215,8 @@ fieldset.rolepick{border:0;padding:0;margin:0;display:grid;grid-template-columns
 .cat{display:inline-grid;place-items:center;min-width:24px;height:24px;padding:0 6px;border-radius:8px;font-weight:800;font-size:12px;color:#fff}.cat-C{background:#3b5bfd}.cat-E{background:#8b5cf6}.cat-O{background:#0ea5e9}
 .filters{display:flex;gap:10px;flex-wrap:wrap;margin:6px 0 14px}
 /* attendance */
-form.take .how{display:grid;gap:8px}form.take .opt span{display:flex;flex-direction:column}form.take .opt small{color:var(--muted);font-size:13px}
+form.take .how,form .how{display:grid;gap:8px;border:0;padding:0;margin:0}.how .opt span{display:flex;flex-direction:column}.how .opt small{color:var(--muted);font-size:13px}
+.modcard form.box{max-width:none;background:transparent;box-shadow:none;border:0;padding:0;margin-top:10px;backdrop-filter:none}.modcard form.box button{width:auto;justify-self:start}.modcard .btns{display:flex;gap:8px;flex-wrap:wrap}.reach{margin:6px 0 0;padding-left:18px}.notice.unread{border-left:3px solid var(--accent)}form.arow{display:flex;align-items:center;gap:12px}
 .codeboard{text-align:center;padding:22px}.bigcode{font:800 clamp(48px,10vw,104px)/1.1 ui-monospace,Menlo,monospace;letter-spacing:.14em;background:linear-gradient(135deg,var(--accent),var(--accent2));-webkit-background-clip:text;background-clip:text;color:transparent;margin:8px 0}
 .register tr.here td{background:rgba(16,185,129,.07)}.tick-big input{width:22px;height:22px;accent-color:var(--good)}
 /* analytics */
@@ -281,5 +282,8 @@ function accountNav(account, access, active) {
   items.push(['/reports', access?.staff ? 'Reports' : 'My progress'], ['/staff', 'Staff']);
   if (access?.setsDates) items.push(['/semester', 'Semester dates']);
   if (access?.manage || access?.lecturer) items.push(['/people', access?.manage ? 'People' : 'Join requests']);
+  if (access?.staff) items.push(['/joiners', 'New in class']);
+  if (access?.member) items.push(['/notifications', 'Notifications']);
+  if (access?.manage) items.push(['/settings', 'Settings']);
   return html`<nav class="side">${items.map(([p, label]) => html`<a href="${base + p}" class="${active === p ? 'on' : ''}">${label}</a>`)}</nav>`;
 }

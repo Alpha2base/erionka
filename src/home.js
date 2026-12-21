@@ -1,11 +1,13 @@
 // Pages outside any one account: landing, sign-in, my page, opening an account, joining one, check-in.
 
 import { html, raw, form, redirect, nowIso, slugify, shortCode, randomId, fmtTime, json, HttpError, parseLevel, levelInput, LEVEL_ERROR } from './util.js';
+import { tzOf, localNow, COUNTRIES, countryByCode, tzForCountry } from './tz.js';
 import { page } from './layout.js';
 import { ROLE_LABELS } from './roles.js';
 import { googleConfigured, isOwner } from './auth.js';
 import { audit, slotsFor, currentSemester } from './data.js';
 import { icon } from './dashboard.js';
+import { profileForm } from './settings.js';
 
 const flash = (url) => url.searchParams.get('msg') || '';
 
@@ -73,11 +75,11 @@ export async function me(ctx) {
     accounts.get(r.slug).roles.push(ROLE_LABELS[r.role] + (r.scope ? ` (${r.scope} level)` : ''));
   }
   // Today's classes across every account where this person studies.
-  const today = ((new Date().getUTCDay() + 6) % 7) + 1;
   const classes = [];
   for (const a of accounts.values()) {
     if (!a.roles.includes(ROLE_LABELS.student)) continue;
-    const acc = await env.DB.prepare('SELECT id FROM accounts WHERE slug = ?').bind(a.slug).first();
+    const acc = await env.DB.prepare('SELECT id, timezone FROM accounts WHERE slug = ?').bind(a.slug).first();
+    const today = localNow(tzOf(acc)).weekday;   // each account's own time zone
     const sem = await currentSemester(env, acc.id);
     const { results: reg } = await env.DB.prepare('SELECT course_id FROM registrations WHERE account_id = ? AND person_id = ?').bind(acc.id, person.id).all();
     const ids = new Set(reg.map((r) => r.course_id));
@@ -86,7 +88,7 @@ export async function me(ctx) {
   classes.sort((a, b) => a.start_min - b.start_min);
   return page({ title: 'My page', person, flash: flash(url), body: html`<h1>${person.name}</h1><p class="muted">${person.email}</p>
     ${isOwner(env, person) ? html`<p><a class="btn" href="/owner">Owner console</a></p>` : ''}
-    ${results.some((r) => r.role !== 'student') ? html`<form class="box" method="post" action="/me/phone"><label>My phone number (staff in my accounts can see it; students cannot)<input type="tel" name="phone" value="${person.phone || ''}" placeholder="+234 803 123 4567" maxlength="20"></label><button class="quiet">Save phone number</button></form>` : ''}
+    ${results.length ? profileForm(person, results.some((r) => r.role !== 'student')) : ''}
     <h2>My accounts</h2>${accounts.size ? html`<table><tr><th>Account</th><th>My roles</th></tr>${[...accounts.values()].map((a) => html`<tr><td><a href="/a/${a.slug}">${a.name}</a>${a.institution ? html` <span class="muted">· ${a.institution}</span>` : ''}</td><td>${a.roles.join(', ')}</td></tr>`)}</table>`
       : html`<p class="muted">You are not in any account yet.</p>`}
     ${pending.length ? html`<p class="muted">Waiting for approval: ${pending.map((p) => `${p.name} (${p.role})`).join(', ')}</p>` : ''}
@@ -111,8 +113,9 @@ export async function openAccount(ctx) {
     let slug = base;
     for (let i = 2; await env.DB.prepare('SELECT 1 FROM accounts WHERE slug = ?').bind(slug).first(); i++) slug = `${base}-${i}`;
     const id = randomId();
-    await env.DB.prepare('INSERT INTO accounts (id, slug, name, kind, institution, email_domain, join_code, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .bind(id, slug, f.name.slice(0, 120), kind, kind === 'university' ? f.name.slice(0, 120) : f.institution.slice(0, 120), domain || null, shortCode(8), nowIso()).run();
+    const country = countryByCode(f.country) ? f.country : 'NG';
+    await env.DB.prepare('INSERT INTO accounts (id, slug, name, kind, institution, email_domain, join_code, created_at, country, timezone) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(id, slug, f.name.slice(0, 120), kind, kind === 'university' ? f.name.slice(0, 120) : f.institution.slice(0, 120), domain || null, shortCode(8), nowIso(), country, tzForCountry(country)).run();
     await env.DB.prepare('INSERT INTO roles (person_id, account_id, role, scope, created_at) VALUES (?, ?, ?, ?, ?)').bind(person.id, id, 'admin', '', nowIso()).run();
     if (kind === 'department' && f.i_am_hod === '1') await env.DB.prepare('INSERT INTO roles (person_id, account_id, role, scope, created_at) VALUES (?, ?, ?, ?, ?)').bind(person.id, id, 'hod', '', nowIso()).run();
     await audit(env, id, person.id, 'account.open', `${kind} ${f.name}`);
@@ -124,6 +127,7 @@ export async function openAccount(ctx) {
     <label>Name<input name="name" placeholder="Department of Computer Science" required maxlength="120"></label>
     <label>University or college (not needed for a university)<input name="institution" placeholder="University of Lagos" maxlength="120"></label>
     <label>Official email domain (optional)<input name="email_domain" placeholder="unilag.edu.ng"></label>
+    <label>Country (sets the time zone for every time shown)<select name="country">${COUNTRIES.map(([c, n]) => html`<option value="${c}" ${c === 'NG' ? 'selected' : ''}>${n}</option>`)}</select></label>
     <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="i_am_hod" value="1"> I am the Head of this department</label>
     <p class="muted">By opening an account you confirm you are authorised to act for it, and you accept the terms and the <a href="/privacy">privacy policy</a>.</p>
     <button>Open account</button></form>` });

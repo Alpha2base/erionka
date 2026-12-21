@@ -108,6 +108,12 @@ test('quiz end to end: build, publish, take, mark automatically, release, see in
   assert.match(msg(await req(A, { method: 'POST', as: 'student', form: { action: 'submit' } })), /already handed this in/);
   // Not released: the mark is hidden from the student's progress page.
   assert.doesNotMatch((await req(`${S}/reports`, { as: 'student' })).text, /Pop quiz/);
+  // Results are released only after moderation by another tutor on the course (here the HOD, a moderator of CSC 301).
+  assert.match(msg(await req(A, { method: 'POST', as: 'lecturer', form: { action: 'release' } })), /only after moderation/);
+  await login('hod');
+  assert.match(msg(await req(A, { method: 'POST', as: 'lecturer', form: { action: 'mod_request' } })), /Sent for moderation/);
+  assert.equal((await req(A, { method: 'POST', as: 'lecturer', form: { action: 'mod_approve' } })).status, 403);
+  assert.match(msg(await req(A, { method: 'POST', as: 'hod', form: { action: 'mod_approve' } })), /Approved/);
   await req(A, { method: 'POST', as: 'lecturer', form: { action: 'release' } });
   const mine = await req(`${S}/reports`, { as: 'student' });
   assert.match(mine.text, /Pop quiz/);

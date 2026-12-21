@@ -6,6 +6,7 @@ import { page } from './layout.js';
 import { myCourseIds, currentSemester, grade, GRADES } from './data.js';
 import { KINDS } from './teaching.js';
 import { wantExport, exportBar, exportResponse } from './export.js';
+import { tzOf, tzShort, localStamp, localDate, localTime } from './tz.js';
 
 const r1 = (n) => (n === null || n === undefined || Number.isNaN(n) ? null : Math.round(n * 10) / 10);
 
@@ -235,7 +236,7 @@ async function staffAnalytics(ctx, sem, parts) {
     for (const m of ms) { const w = Math.max(1, Math.floor((Date.parse(m.opens_at) - start) / (7 * 864e5)) + 1); const n = size.get(m.course_id) || 0; if (!n) continue; const e = weeks.get(w) || []; e.push((m.present / n) * 100); weeks.set(w, e); }
     const trend = [...weeks.entries()].sort((a, b) => a[0] - b[0]).map(([w, v]) => ({ label: `Week ${w}`, value: Math.round(avg(v)), color: avg(v) < AT_RISK_ATTENDANCE ? '#ef4444' : 'var(--accent)' }));
     const byDay = new Map();
-    for (const m of ms) { const n = size.get(m.course_id); if (!n) continue; const d = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date(m.opens_at).getUTCDay()]; const e = byDay.get(d) || []; e.push((m.present / n) * 100); byDay.set(d, e); }
+    for (const m of ms) { const n = size.get(m.course_id); if (!n) continue; const d = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date(Date.parse(localDate(m.opens_at, tzOf(account)) + 'T12:00:00Z')).getUTCDay()]; const e = byDay.get(d) || []; e.push((m.present / n) * 100); byDay.set(d, e); }
     const methods = { scan: 0, code: 0, manual: 0 }; let offline = 0;
     for (const h of how) if (shownIds.has(h.course_id)) { methods[h.method] = (methods[h.method] || 0) + h.n; offline += h.offline || 0; }
     const lowest = students.filter((p) => p.att !== null).sort((a, b) => a.att - b.att).slice(0, 10);
@@ -245,15 +246,15 @@ async function staffAnalytics(ctx, sem, parts) {
         rows: rows.map((r) => [r.c.code, r.c.title, r.c.students, ms.filter((m) => m.course_id === r.c.id).length, r.att, r.studs.filter((x) => x.att !== null && x.att < AT_RISK_ATTENDANCE).length]) },
       { name: 'Students', columns: ['Matric', 'Name', 'Level', 'Courses', 'Attendance %'],
         rows: students.filter((p) => p.att !== null).sort((a, b) => a.att - b.att).map((p) => [p.matric || '', p.name, p.level || null, p.courses.join(' '), p.att]) },
-      { name: 'Classes', columns: ['Date (UTC)', 'Course', 'How', 'Present', 'Class size', 'Attendance %'],
-        rows: ms.slice().reverse().map((m) => [m.opens_at.slice(0, 16).replace('T', ' '), shown.find((c) => c.id === m.course_id)?.code || '', modeName[m.mode] || 'Typed code', m.present, size.get(m.course_id) || 0, pct(m.present, size.get(m.course_id) || 0)]) },
+      { name: 'Classes', columns: [`Date (${tzShort(tzOf(account))})`, 'Course', 'How', 'Present', 'Class size', 'Attendance %'],
+        rows: ms.slice().reverse().map((m) => [localStamp(m.opens_at, tzOf(account)), shown.find((c) => c.id === m.course_id)?.code || '', modeName[m.mode] || 'Typed code', m.present, size.get(m.course_id) || 0, pct(m.present, size.get(m.course_id) || 0)]) },
     ];
     body = html`<div class="grid2"><div class="card"><h3>Attendance by week</h3>${trend.length ? bars(trend, { max: 100, suffix: '%', label: 'Weekly attendance' }) : html`<p class="muted">No classes yet.</p>`}</div>
       <div class="card"><h3>How students checked in</h3>${bars([{ label: 'Scanned QR', value: methods.scan, color: '#3b5bfd' }, { label: 'Typed code', value: methods.code, color: '#8b5cf6' }, { label: 'By hand', value: methods.manual, color: '#0ea5e9' }, { label: 'Sent offline', value: offline, color: '#f59e0b' }], { label: 'Check-in method' })}</div></div>
       <div class="grid2"><div class="card"><h3>By course</h3>${bars(rows.map((r) => ({ label: r.c.code, value: r.att, color: r.att !== null && r.att < AT_RISK_ATTENDANCE ? '#ef4444' : 'var(--accent)' })), { max: 100, suffix: '%', label: 'Attendance by course' })}</div>
       <div class="card"><h3>By day of the week</h3>${byDay.size ? bars(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].filter((d) => byDay.has(d)).map((d) => ({ label: d, value: Math.round(avg(byDay.get(d))) })), { max: 100, suffix: '%', label: 'Attendance by weekday' }) : html`<p class="muted">No classes yet.</p>`}</div></div>
       <h3>Lowest attendance</h3>${lowest.length ? html`<table><tr><th>Matric</th><th>Name</th><th>Courses</th><th>Attendance</th></tr>${lowest.map((p) => html`<tr><td>${p.matric || ''}</td><td>${p.name}</td><td class="small">${p.courses.join(', ')}</td><td class="${p.att < AT_RISK_ATTENDANCE ? 'bad' : ''}">${p.att}%</td></tr>`)}</table>` : html`<p class="muted">No attendance yet.</p>`}
-      <h3>Recent classes</h3>${ms.length ? html`<table><tr><th>Date</th><th>Course</th><th>How</th><th>Present</th><th></th></tr>${ms.slice(-15).reverse().map((m) => html`<tr><td>${m.opens_at.slice(0, 16).replace('T', ' ')} UTC</td><td>${shown.find((c) => c.id === m.course_id)?.code}</td>
+      <h3>Recent classes</h3>${ms.length ? html`<table><tr><th>Date</th><th>Course</th><th>How</th><th>Present</th><th></th></tr>${ms.slice(-15).reverse().map((m) => html`<tr><td>${localStamp(m.opens_at, tzOf(account))}</td><td>${shown.find((c) => c.id === m.course_id)?.code}</td>
         <td>${{ qr: 'QR code', code: 'Typed code', manual: 'By hand' }[m.mode] || 'Typed code'}</td><td>${m.present} of ${size.get(m.course_id) || 0}</td><td><a class="btn quiet small" href="/a/${account.slug}/meetings/${m.id}">Register</a></td></tr>`)}</table>` : html`<p class="muted">None yet.</p>`}`;
   } else if (tab === 'assessments') {
     const { results: perA } = await env.DB.prepare(`SELECT a.id, a.course_id, a.title, a.kind, a.max_score, a.weight, a.due_at, a.published, a.released, COUNT(s.score) AS marked,
@@ -320,7 +321,7 @@ export async function attendancePage(ctx) {
   const fx = wantExport(ctx.url);
   if (fx) return exportResponse(fx, { filename: `${account.slug}-my-attendance`, title: `${person.name}: attendance`, subtitle: `${account.name} · ${rate === null ? 'no classes yet' : `${rate}% overall, ${total[0]} of ${total[1]} classes`}`,
     sheets: [{ name: 'By course', columns: ['Code', 'Title', 'Attended', 'Held', 'Attendance %'], rows: per.map((r) => [r.c.code, r.c.title, r.came, r.held, r.rate]) },
-      { name: 'Classes', columns: ['Date', 'Time (UTC)', 'Course', 'You'], rows: sessions.map((x) => [x.opens_at.slice(0, 10), x.opens_at.slice(11, 16), courses.find((c) => c.id === x.course_id)?.code || '', x.at ? (x.offline ? 'Present (sent later)' : 'Present') : x.closes_at > now ? 'Open now' : 'Absent']) }] });
+      { name: 'Classes', columns: ['Date', `Time (${tzShort(tzOf(account))})`, 'Course', 'You'], rows: sessions.map((x) => [localDate(x.opens_at, tzOf(account)), localTime(x.opens_at, tzOf(account)), courses.find((c) => c.id === x.course_id)?.code || '', x.at ? (x.offline ? 'Present (sent later)' : 'Present') : x.closes_at > now ? 'Open now' : 'Absent']) }] });
   return view(ctx, 'Attendance', '/attendance', html`<h1>Attendance</h1>
     <div class="att-hero card"><div class="ring" style="--v:${rate ?? 0}"><svg viewBox="0 0 120 120" aria-hidden="true"><circle class="bg" cx="60" cy="60" r="52"/><circle class="fg ${rate !== null && rate < AT_RISK_ATTENDANCE ? 'low' : ''}" cx="60" cy="60" r="52" pathLength="100"/></svg>
       <div class="ring-v"><b>${rate === null ? '–' : `${rate}%`}</b><small>${total[0]} of ${total[1]} classes</small></div></div>
