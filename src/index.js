@@ -1,5 +1,6 @@
 // Erionka: request router. One Worker serves every account and role.
 
+import { takeAttendance, register } from './attendance.js';
 import { html, text, redirect, HttpError } from './util.js';
 import { page } from './layout.js';
 import { currentPerson, isOwner, startGoogle, finishGoogle, clearCookie } from './auth.js';
@@ -93,10 +94,13 @@ async function route(request, env) {
     if (rest === '/assessments') return assessments(actx);
     const as = /^\/assessments\/(\d+)(\/marks)?$/.exec(rest);
     if (as) { if (!access.member) throw new HttpError(403, 'You are not a member of this account.'); return as[2] ? marks(actx, Number(as[1])) : assessment(actx, Number(as[1])); }
-    const c = /^\/courses\/(\d+)(\/checkin|\/materials)?$/.exec(rest);
+    const c = /^\/courses\/(\d+)(\/checkin|\/materials|\/attendance)?$/.exec(rest);
     if (c && !c[2]) { if (!access.member) throw new HttpError(403, 'You are not a member of this account.'); return courseDetail(actx, Number(c[1])); }
     if (c && c[2] === '/checkin' && method === 'POST') return openCheckin(actx, Number(c[1]));
     if (c && c[2] === '/materials' && method === 'POST') { if (!access.member) throw new HttpError(403, 'You are not a member of this account.'); return materialsPost(actx, Number(c[1])); }
+    if (c && c[2] === '/attendance' && method === 'POST') return takeAttendance(actx, Number(c[1]));
+    const reg = /^\/meetings\/(\d+)$/.exec(rest);
+    if (reg) return register(actx, Number(reg[1]));
     const mt = /^\/meetings\/(\d+)\/(live|status|close)$/.exec(rest);
     if (mt && mt[2] === 'live') return livePage(actx, Number(mt[1]));
     if (mt && mt[2] === 'status') return liveStatus(actx, Number(mt[1]));

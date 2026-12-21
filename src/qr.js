@@ -81,17 +81,17 @@ export async function checkinWithDevice(env, person, meeting, device, atIso, now
 
   // Registered for the course? A student who scans in class is added to it.
   await env.DB.prepare('INSERT OR IGNORE INTO registrations (course_id, person_id, account_id) VALUES (?, ?, ?)').bind(meeting.course_id, person.id, meeting.account_id).run();
-  const r = await env.DB.prepare('INSERT OR IGNORE INTO checkins (meeting_id, person_id, account_id, at, received_at, offline, device) VALUES (?, ?, ?, ?, ?, 0, ?)')
+  const r = await env.DB.prepare("INSERT OR IGNORE INTO checkins (meeting_id, person_id, account_id, at, received_at, offline, device, method) VALUES (?, ?, ?, ?, ?, 0, ?, 'scan')")
     .bind(meeting.id, person.id, meeting.account_id, at, now.toISOString(), device.hash).run();
   return { ok: true, already: r.meta.changes === 0, course: meeting.course_code };
 }
 
 // ---------------------------------------------------------------- lecturer side
 
-export async function openQr(ctx, course) {
+export async function openQr(ctx, course, minutes = 15) {
   const { env, account, person } = ctx;
   const now = new Date();
-  const closes = new Date(now.getTime() + 15 * 60e3);
+  const closes = new Date(now.getTime() + minutes * 60e3);
   // A short code is still kept, for a student whose camera will not scan.
   let code = shortCode();
   for (let i = 0; i < 5 && (await env.DB.prepare('SELECT 1 FROM meetings WHERE code = ? AND closes_at > ?').bind(code, now.toISOString()).first()); i++) code = shortCode();
