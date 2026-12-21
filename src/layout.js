@@ -95,6 +95,7 @@ animation:hover 5s ease-in-out infinite;animation-delay:var(--d)}
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px;margin:10px 0 26px}
 .foot{display:flex;flex-wrap:wrap;gap:8px 18px;justify-content:space-between;border-top:1px solid var(--line);padding-top:16px;margin-top:30px}
 @media (max-width:860px){.hero{grid-template-columns:1fr;min-height:0}.scene{height:380px;order:-1;margin-top:-10px}.panel{width:140px;margin:-50px -70px}.orbit{width:300px;height:300px;margin:-150px}}
+.lite body::before,.lite body::after{animation:none;filter:blur(40px)}.lite main>*{animation:none}.lite .card::after{display:none}
 @media (prefers-reduced-motion:reduce){body::before,body::after,main>*,.core,.orbit,.panel,.hero h1 em,.eyebrow::before{animation:none!important}.reveal{opacity:1;transform:none}.card,[data-tilt]{transition:none}::view-transition-group(*),::view-transition-old(*),::view-transition-new(*){animation:none!important}}
 .qr-card{max-width:440px;margin:24px auto;text-align:center;background:var(--card);border:1px solid var(--line);border-radius:22px;padding:28px 22px;box-shadow:0 20px 50px rgba(20,32,43,.12);animation:rise .6s cubic-bezier(.2,1.2,.4,1)}
 .qr-card form.box{margin:16px auto 0;text-align:left;border:0;padding:0}.qr-card .pill{display:inline-block;font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--accent);background:#e7f0fe;border-radius:99px;padding:3px 12px;margin:0}

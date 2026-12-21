@@ -161,7 +161,7 @@ export async function recordCheckin(env, person, code, atIso, now = new Date()) 
   const at = atIso && !Number.isNaN(Date.parse(atIso)) ? new Date(atIso) : now;
   if (at > new Date(now.getTime() + 2 * 60e3)) return { ok: false, error: 'Your phone clock is ahead. Check the time and try again.' };
   // Offline check-ins are accepted if they were made while the code was open and arrive within 24 hours.
-  const m = await env.DB.prepare('SELECT m.*, c.code AS course_code FROM meetings m JOIN courses c ON c.id = m.course_id WHERE m.code = ? AND m.opens_at <= ? AND m.closes_at >= ? ORDER BY m.opens_at DESC LIMIT 1')
+  const m = await env.DB.prepare('SELECT m.*, c.code AS course_code FROM meetings m JOIN courses c ON c.id = m.course_id WHERE m.code = ? AND m.opens_at <= ? AND m.closes_at > ? ORDER BY m.opens_at DESC LIMIT 1')
     .bind(c, at.toISOString(), at.toISOString()).first();
   if (!m) return { ok: false, error: 'That code is not open. Check it, or ask your lecturer.' };
   if (now - new Date(m.closes_at) > 864e5) return { ok: false, error: 'This check-in arrived more than a day late.' };

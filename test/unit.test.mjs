@@ -50,7 +50,7 @@ test('sessions: signed, tamper-proof, expire', async () => {
   const [body, sig] = t.split('.');
   const forged = Buffer.from(JSON.stringify({ pid: 'someone-else', exp: 9e15 })).toString('base64url');
   assert.equal(await readSession(env, `${forged}.${sig}`, 2000), null);
-  assert.equal(await readSession(env, `${body}.x${sig.slice(1)}`, 2000), null);
+  assert.equal(await readSession(env, `${body}.${sig[0] === "x" ? "y" : "x"}${sig.slice(1)}`, 2000), null);
   const env2 = { DB: makeD1() };
   assert.equal(await readSession(env2, t, 2000), null, 'another database has another secret');
 });

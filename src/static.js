@@ -65,6 +65,9 @@ export const APP_JS = `
 // sections that rise into view, and a ripple on buttons. All of it stops when the phone asks for reduced motion.
 (function () {
   var still = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  // Cheap phones and data-saver mode get the light version: no moving background, no page-entry animation.
+  var conn = navigator.connection || {};
+  if (conn.saveData || (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4) || (navigator.deviceMemory && navigator.deviceMemory <= 2)) document.documentElement.classList.add('lite');
   var fine = window.matchMedia && matchMedia('(pointer: fine)').matches;
   function each(sel, fn) { Array.prototype.forEach.call(document.querySelectorAll(sel), fn); }
 
@@ -129,7 +132,11 @@ export const APP_JS = `
     function end() { drag = null; }
     scene.addEventListener('pointerup', end); scene.addEventListener('pointercancel', end);
     scene.addEventListener('pointerleave', function () { tx = ty = 0; });
+    // Only animate while the scene is on screen and the tab is visible, to spare the battery.
+    var onScreen = true;
+    if ('IntersectionObserver' in window) new IntersectionObserver(function (l) { onScreen = l[0].isIntersecting; }).observe(scene);
     (function loop() {
+      if (!onScreen || document.hidden) { requestAnimationFrame(loop); return; }
       if (!drag) { vy = vy * 0.95 + 0.12 * 0.05; ry += vy; rx += (-18 + tx - rx) * 0.04; }
       rx = Math.max(-40, Math.min(25, rx));
       place();

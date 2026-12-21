@@ -153,3 +153,10 @@ test('closing check-in stops new scans; scanning stays within the free plan quer
   await lecturer.req(`/a/${SLUG}/meetings/${mid}/close`, { method: 'POST' });
   assert.match((await p.go('/q/' + (await token()))).text, /closed/);
 });
+
+test('a meeting is closed from the very millisecond it closes', async () => {
+  const { checkinWithDevice } = await import('../src/qr.js');
+  const meeting = { opens_at: '2026-01-01T09:00:00.000Z', closes_at: '2026-01-01T10:00:00.000Z', course_code: 'CSC 101' };
+  const r = await checkinWithDevice({}, { id: 'p' }, meeting, { hash: 'd' }, meeting.closes_at);
+  assert.equal(r.reason, 'closed');
+});
