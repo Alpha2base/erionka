@@ -4,6 +4,7 @@
 //   - by hand: a register the lecturer ticks.
 // Every class, however it was taken, has a register page where the lecturer can mark students present or absent by hand.
 
+import { wantExport, exportBar, exportResponse } from './export.js';
 import { openQr } from './qr.js';
 import { html, form, redirect, nowIso, shortCode, fmtDate, HttpError } from './util.js';
 import { page } from './layout.js';
@@ -97,6 +98,11 @@ export async function register(ctx, mid) {
   const open = m.mode !== 'manual' && m.opens_at <= now && m.closes_at > now;
   const present = list.filter((s) => s.at).length;
   const how = (s) => s.method ? METHODS[s.method] : s.device ? METHODS.scan : s.at ? METHODS.code : '';
+  const fx = wantExport(url);
+  if (fx) return exportResponse(fx, { filename: `${m.course_code}-register-${m.opens_at.slice(0, 10)}`, title: `${m.course_code} register, ${fmtDate(m.opens_at.slice(0, 10))} ${m.opens_at.slice(11, 16)} UTC`,
+    subtitle: `${m.course_title} · ${account.name} · ${MODES[m.mode] || 'Typed code'} · ${present} of ${list.length} present`,
+    sheets: [{ name: 'Register', columns: ['Matric', 'Name', 'Present', 'How', 'Marked by', 'Time (UTC)', 'Sent offline'],
+      rows: list.map((s) => [s.matric || '', s.name, s.at ? 'Present' : 'Absent', how(s), s.marked_by_name || '', s.at ? s.at.slice(11, 16) : '', s.offline ? 'Yes' : '']) }] });
   const q = (url.searchParams.get('q') || '').trim().toLowerCase();
   const shown = q ? list.filter((s) => `${s.name} ${s.matric || ''}`.toLowerCase().includes(q)) : list;
   const host = new URL(request.url).host;
@@ -109,6 +115,7 @@ export async function register(ctx, mid) {
     <div class="cards"><div class="card"><div class="k">Present</div><div class="v">${present}</div><div class="k">of ${list.length} registered</div></div>
       <div class="card"><div class="k">Rate</div><div class="v">${list.length ? Math.round((present / list.length) * 100) : 0}%</div></div>
       <div class="card"><div class="k">Marked by hand</div><div class="v">${list.filter((s) => s.method === 'manual').length}</div></div></div>
+    ${exportBar(url, 'Download register')}
     <form class="filter" method="get"><label>Find a student <input name="q" value="${q}" placeholder="Name or matric"></label> <button class="quiet">Find</button>${q ? html` <a class="btn quiet" href="?">Clear</a>` : ''}</form>
     ${rights.teach ? html`<form method="post" class="inline"><input type="hidden" name="action" value="all"><button class="quiet">Mark everyone present</button></form>` : ''}
     <form method="post" class="register">

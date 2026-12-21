@@ -5,6 +5,9 @@ import { html, form, redirect, fmtDate, HttpError } from './util.js';
 import { page } from './layout.js';
 import { myCourseIds, currentSemester, grade, GRADES } from './data.js';
 import { KINDS } from './teaching.js';
+import { wantExport, exportBar, exportResponse } from './export.js';
+
+const r1 = (n) => (n === null || n === undefined || Number.isNaN(n) ? null : Math.round(n * 10) / 10);
 
 const need = (ok, msg = 'You do not have access to this page.') => { if (!ok) throw new HttpError(403, msg); };
 const view = (ctx, title, active, body) => page({ title, person: ctx.person, account: ctx.account, access: ctx.access, active, body, flash: ctx.url.searchParams.get('msg') || '' });
@@ -92,6 +95,18 @@ export async function reports(ctx) {
     });
     const gpa = units ? points / units : null;
     const attAll = rows.reduce((s, r) => [s[0] + r.came, s[1] + r.held], [0, 0]);
+    const fx = wantExport(url);
+    if (fx && (!access.staff || url.searchParams.get('mine') === '1')) {
+      const me = await env.DB.prepare('SELECT matric, level FROM students WHERE account_id = ? AND person_id = ?').bind(account.id, person.id).first();
+      return exportResponse(fx, { filename: `${account.slug}-my-progress`, title: `${person.name}: progress report`,
+        subtitle: `${account.name}${me ? ` · ${me.matric} · ${me.level} level` : ''}${sem ? ` · ${sem.session_label} ${sem.name}` : ''} · GPA ${gpa === null ? '-' : gpa.toFixed(2)} · attendance ${attAll[1] ? `${pct(...attAll)}%` : '-'}`,
+        sheets: [
+          { name: 'Courses', columns: ['Code', 'Title', 'Units', 'Total so far %', 'Grade', 'Classes attended', 'Classes held', 'Attendance %'],
+            rows: rows.map((r) => [r.c.code, r.c.title, r.c.units, r1(r.t?.total ?? null), r.t ? r.g.letter : '', r.came, r.held, pct(r.came, r.held)]) },
+          { name: 'Released marks', columns: ['Course', 'Assessment', 'Kind', 'Mark', 'Out of', 'Weight %', 'Feedback'],
+            rows: items.map((i) => [mine.find((c) => c.id === i.course_id)?.code || '', i.title, KINDS[i.kind], i.score, i.max_score, i.weight, i.feedback || '']) },
+        ] });
+    }
     parts.push(html`<h2>My progress${sem ? html` <span class="muted" style="font-size:14px">· ${sem.session_label} ${sem.name}</span>` : ''}</h2>
       <div class="cards"><div class="card"><div class="k">GPA (released results)</div><div class="v">${gpa === null ? '–' : gpa.toFixed(2)}</div><div class="k">out of 5.00</div></div>
         <div class="card"><div class="k">Attendance</div><div class="v ${attAll[1] && pct(...attAll) < AT_RISK_ATTENDANCE ? 'bad' : ''}">${attAll[1] ? `${pct(...attAll)}%` : '–'}</div><div class="k">${attAll[0]} of ${attAll[1]} classes</div></div>
@@ -101,6 +116,7 @@ export async function reports(ctx) {
         <td class="${r.held && pct(r.came, r.held) < AT_RISK_ATTENDANCE ? 'bad' : ''}">${r.held ? `${pct(r.came, r.held)}% (${r.came}/${r.held})` : '–'}</td></tr>`)}</table>` : html`<p class="muted">Register for courses to see your progress.</p>`}
       ${items.length ? html`<h2>Released marks</h2><table><tr><th>Course</th><th>Assessment</th><th>Mark</th><th>Weight</th><th>Feedback</th></tr>${items.map((i) => html`<tr><td>${mine.find((c) => c.id === i.course_id)?.code || ''}</td>
         <td><a href="/a/${account.slug}/assessments/${i.id}">${i.title}</a> <span class="muted small">${KINDS[i.kind]}</span></td><td>${i.score === null ? html`<span class="muted">not marked</span>` : `${fmt(i.score)} / ${fmt(i.max_score)}`}</td><td>${fmt(i.weight)}%</td><td class="small">${i.feedback || ''}</td></tr>`)}</table>` : ''}
+      ${exportBar(new URL(access.staff ? '?mine=1' : '?', url), 'Download my report')}
       <p class="muted small">Totals use released results only, so they can change until all results are out. Grades: A 70+, B 60+, C 50+, D 45+, E 40+, F below 40.</p>`);
   }
 
@@ -114,7 +130,6 @@ export async function reports(ctx) {
 // ---------------------------------------------------------------- staff analytics
 
 const TABS = [['', 'Overview'], ['students', 'Students'], ['attendance', 'Attendance'], ['assessments', 'Assessments']];
-const csvCell = (v) => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`; return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 const avg = (xs) => { const v = xs.filter((x) => x !== null && x !== undefined); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
 
 // Attendance (x) against course total (y), one dot per student and course, with the 75% and 40% lines.
@@ -179,12 +194,8 @@ async function staffAnalytics(ctx, sem, parts) {
   const cmp = { name: (a, b) => a.name.localeCompare(b.name), matric: (a, b) => String(a.matric || '').localeCompare(String(b.matric || '')),
     total: (a, b) => (a.total ?? 999) - (b.total ?? 999), att: (a, b) => (a.att ?? 999) - (b.att ?? 999) }[sort];
   list2 = list2.sort(cmp);
-  if (tab === 'students' && P.get('format') === 'csv') {
-    const lines = [['Matric', 'Name', 'Level', 'Courses', 'Average total %', 'Grade', 'Attendance %', 'At risk in'].map(csvCell).join(',')];
-    for (const p of list2) lines.push([p.matric, p.name, p.level, p.courses.join(' '), p.total === null ? '' : p.total.toFixed(1), p.total === null ? '' : grade(p.total).letter, p.att ?? '', p.risky.join(' ')].map(csvCell).join(','));
-    return new Response(lines.join('\r\n') + '\r\n', { headers: { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="${account.slug}-students.csv"`, 'cache-control': 'no-store' } });
-  }
-
+  const fx = wantExport(url);
+  let sheets = [];
   const scope = all ? (account.kind === 'department' ? 'Department' : account.kind === 'faculty' ? 'Faculty' : 'University') : 'My courses';
   const levels = [...new Set(courses.map((c) => c.level))];
   const filterBar = html`<form class="filter-bar" method="get">${tab ? html`<input type="hidden" name="tab" value="${tab}">` : ''}
@@ -205,7 +216,9 @@ async function staffAnalytics(ctx, sem, parts) {
 
   if (tab === 'students') {
     const th = (k, l) => html`<th><a href="${link({ sort: k })}" class="${sort === k ? 'on' : ''}">${l}${sort === k ? ' ↑' : ''}</a></th>`;
-    body = html`<p class="muted small">${list2.length} student${list2.length === 1 ? '' : 's'}. <a href="${link({ format: 'csv' })}">Download as CSV</a> (opens in Excel or Google Sheets).</p>
+    sheets = [{ name: 'Students', columns: ['Matric', 'Name', 'Level', 'Courses', 'Average total %', 'Grade', 'Attendance %', 'At risk in'],
+      rows: list2.map((p) => [p.matric || '', p.name, p.level || null, p.courses.join(' '), r1(p.total), p.total === null ? '' : grade(p.total).letter, p.att, p.risky.join(' ')]) }];
+    body = html`<p class="muted small">${list2.length} student${list2.length === 1 ? '' : 's'}.</p>
       ${list2.length ? html`<table><tr>${th('matric', 'Matric')}${th('name', 'Name')}<th>Level</th><th>Courses</th>${th('total', 'Average total')}<th>Grade</th>${th('att', 'Attendance')}<th>At risk in</th></tr>
       ${list2.slice(0, 500).map((p) => { const g = p.total === null ? null : grade(p.total); return html`<tr><td>${p.matric || ''}</td><td>${p.name}</td><td>${p.level || ''}</td><td class="small">${p.courses.join(', ')}</td>
         <td>${p.total === null ? '–' : html`<span class="meter" style="--v:${Math.round(p.total)}%"></span> ${fmt(p.total)}%`}</td><td>${g ? html`<span class="grade g-${g.letter}">${g.letter}</span>` : '–'}</td>
@@ -226,6 +239,15 @@ async function staffAnalytics(ctx, sem, parts) {
     const methods = { scan: 0, code: 0, manual: 0 }; let offline = 0;
     for (const h of how) if (shownIds.has(h.course_id)) { methods[h.method] = (methods[h.method] || 0) + h.n; offline += h.offline || 0; }
     const lowest = students.filter((p) => p.att !== null).sort((a, b) => a.att - b.att).slice(0, 10);
+    const modeName = { qr: 'QR code', code: 'Typed code', manual: 'By hand' };
+    sheets = [
+      { name: 'By course', columns: ['Course', 'Title', 'Students', 'Classes held', 'Average attendance %', 'Students below 75%'],
+        rows: rows.map((r) => [r.c.code, r.c.title, r.c.students, ms.filter((m) => m.course_id === r.c.id).length, r.att, r.studs.filter((x) => x.att !== null && x.att < AT_RISK_ATTENDANCE).length]) },
+      { name: 'Students', columns: ['Matric', 'Name', 'Level', 'Courses', 'Attendance %'],
+        rows: students.filter((p) => p.att !== null).sort((a, b) => a.att - b.att).map((p) => [p.matric || '', p.name, p.level || null, p.courses.join(' '), p.att]) },
+      { name: 'Classes', columns: ['Date (UTC)', 'Course', 'How', 'Present', 'Class size', 'Attendance %'],
+        rows: ms.slice().reverse().map((m) => [m.opens_at.slice(0, 16).replace('T', ' '), shown.find((c) => c.id === m.course_id)?.code || '', modeName[m.mode] || 'Typed code', m.present, size.get(m.course_id) || 0, pct(m.present, size.get(m.course_id) || 0)]) },
+    ];
     body = html`<div class="grid2"><div class="card"><h3>Attendance by week</h3>${trend.length ? bars(trend, { max: 100, suffix: '%', label: 'Weekly attendance' }) : html`<p class="muted">No classes yet.</p>`}</div>
       <div class="card"><h3>How students checked in</h3>${bars([{ label: 'Scanned QR', value: methods.scan, color: '#3b5bfd' }, { label: 'Typed code', value: methods.code, color: '#8b5cf6' }, { label: 'By hand', value: methods.manual, color: '#0ea5e9' }, { label: 'Sent offline', value: offline, color: '#f59e0b' }], { label: 'Check-in method' })}</div></div>
       <div class="grid2"><div class="card"><h3>By course</h3>${bars(rows.map((r) => ({ label: r.c.code, value: r.att, color: r.att !== null && r.att < AT_RISK_ATTENDANCE ? '#ef4444' : 'var(--accent)' })), { max: 100, suffix: '%', label: 'Attendance by course' })}</div>
@@ -242,6 +264,8 @@ async function staffAnalytics(ctx, sem, parts) {
     const showA = perA.filter((a) => shownIds.has(a.course_id) && (!kind || a.kind === kind));
     const byKind = Object.entries(KINDS).map(([k, l]) => { const xs = showA.filter((a) => a.kind === k && a.marked); return { label: l, value: xs.length ? Math.round(avg(xs.map((a) => a.mean))) : null }; });
     const size = new Map(shown.map((c) => [c.id, c.students]));
+    sheets = [{ name: 'Assessments', columns: ['Course', 'Assessment', 'Kind', 'Weight %', 'Out of', 'Due', 'Handed in', 'Class size', 'To mark', 'Marked', 'Average %', 'Lowest %', 'Highest %', 'Passed %', 'Released'],
+      rows: showA.map((a) => [shown.find((c) => c.id === a.course_id)?.code || '', a.title, KINDS[a.kind], a.weight, a.max_score, a.due_at ? a.due_at.slice(0, 16).replace('T', ' ') : '', a.handed || a.marked, size.get(a.course_id) || 0, a.waiting || 0, a.marked, a.marked ? r1(a.mean) : null, a.marked ? r1(a.lo) : null, a.marked ? r1(a.hi) : null, a.marked ? pct(a.passed, a.marked) : null, a.released ? 'Yes' : 'No']) }];
     body = html`<div class="grid2"><div class="card"><h3>Average mark by kind</h3>${bars(byKind, { max: 100, suffix: '%', label: 'Average by kind' })}</div>
       <div class="card"><h3>Workload</h3>${bars([{ label: 'Drafts', value: showA.filter((a) => !a.published).length, color: '#94a3b8' }, { label: 'Published', value: showA.filter((a) => a.published && !a.released).length }, { label: 'Released', value: showA.filter((a) => a.released).length, color: '#10b981' }, { label: 'Awaiting marks', value: showA.reduce((n, a) => n + (a.waiting || 0), 0), color: '#f59e0b' }], { label: 'Assessment status' })}</div></div>
       ${showA.length ? html`<table><tr><th>Course</th><th>Assessment</th><th>Due</th><th>Handed in</th><th>To mark</th><th>Average</th><th>Range</th><th>Passed</th><th>Released</th></tr>
@@ -251,6 +275,15 @@ async function staffAnalytics(ctx, sem, parts) {
   } else {
     const points = rows.flatMap((r) => r.studs.filter((s) => s.att !== null && s.total !== null).map((s) => ({ ...s, code: r.c.code })));
     const top = students.filter((p) => p.total !== null).sort((a, b) => b.total - a.total).slice(0, 5);
+    const counts = Object.fromEntries(GRADES.map(([, l]) => [l, 0]));
+    for (const t of everyTotal) if (t !== null) counts[grade(t).letter]++;
+    sheets = [
+      { name: 'By course', columns: ['Course', 'Title', 'Type', 'Level', 'Leader', 'Students', 'Marked', 'Average %', 'Median %', 'Lowest %', 'Highest %', 'Pass rate %', 'Attendance %', 'At risk'],
+        rows: rows.map((r) => [r.c.code, r.c.title, r.c.category, r.c.level, r.c.leader || '', r.c.students, r.s.n, r1(r.s.mean), r1(r.s.median), r1(r.s.min), r1(r.s.max), r.s.pass, r.att, r.risk.length]) },
+      { name: 'Grade distribution', columns: ['Grade', 'From %', 'Students'], rows: GRADES.map(([min, l]) => [l, min, counts[l]]) },
+      { name: 'Students', columns: ['Matric', 'Name', 'Level', 'Courses', 'Average total %', 'Grade', 'Attendance %', 'At risk in'],
+        rows: students.sort((a, b) => String(a.matric || '').localeCompare(String(b.matric || ''))).map((p) => [p.matric || '', p.name, p.level || null, p.courses.join(' '), r1(p.total), p.total === null ? '' : grade(p.total).letter, p.att, p.risky.join(' ')]) },
+    ];
     body = html`<div class="grid2"><div class="card"><h3>Grade distribution</h3>${distribution(everyTotal)}</div>
         <div class="card"><h3>Attendance and results</h3>${points.length ? scatter(points) : html`<p class="muted">Needs attendance and marks.</p>`}<p class="muted small">Each dot is a student in a course. Red dots are below ${AT_RISK_ATTENDANCE}% attendance or ${PASS}% total.</p></div></div>
       <div class="grid2"><div class="card"><h3>Pass rate by course</h3>${bars(rows.map((r) => ({ label: r.c.code, value: r.s.pass, color: r.s.pass !== null && r.s.pass < 50 ? '#ef4444' : '#10b981' })), { max: 100, suffix: '%', label: 'Pass rate' })}</div>
@@ -259,7 +292,13 @@ async function staffAnalytics(ctx, sem, parts) {
       ${rows.map((r) => html`<tr><td><a href="${link({ course: r.c.id })}">${r.c.code}</a></td><td><span class="cat cat-${r.c.category}">${r.c.category}</span></td><td>${r.c.leader || ''}</td><td>${r.c.students}</td><td>${r.s.n}</td><td>${r.s.mean === null ? '–' : `${fmt(r.s.mean)}%`}</td><td>${fmt(r.s.median)}</td>
         <td>${r.s.n ? `${fmt(r.s.min)}–${fmt(r.s.max)}` : '–'}</td><td>${r.s.pass === null ? '–' : `${r.s.pass}%`}</td><td class="${r.att !== null && r.att < AT_RISK_ATTENDANCE ? 'bad' : ''}">${r.att === null ? '–' : `${r.att}%`}</td><td class="${r.risk.length ? 'bad' : ''}">${r.risk.length ? html`<a href="${link({ tab: 'students', risk: '1', course: r.c.id })}">${r.risk.length}</a>` : 0}</td></tr>`)}</table>`;
   }
-  parts.push(html`<h2>${pick ? shown[0]?.code || 'Course' : scope} analytics</h2>${tabs}${filterBar}${kpis}${body}
+  const heading = `${pick ? shown[0]?.code || 'Course' : scope} analytics`;
+  if (fx) {
+    const filt = [pick && shown[0]?.code, lvl && `${lvl} level`, cat && { C: 'compulsory', E: 'elective', O: 'optional' }[cat], kind && KINDS[kind], q && `"${q}"`, riskOnly && 'at risk only'].filter(Boolean);
+    return exportResponse(fx, { filename: `${account.slug}-${tab || 'overview'}${pick ? `-${shown[0]?.code || ''}` : ''}`, title: `${heading}: ${TABS.find(([k]) => k === tab)[1]}`,
+      subtitle: `${account.name}${sem ? ` · ${sem.session_label} ${sem.name}` : ''}${filt.length ? ` · filtered: ${filt.join(', ')}` : ''} · ${students.length} students, average ${overall.mean === null ? '-' : `${fmt(overall.mean)}%`}, pass rate ${overall.pass === null ? '-' : `${overall.pass}%`}`, sheets });
+  }
+  parts.push(html`<h2>${heading}</h2>${tabs}${filterBar}${kpis}${exportBar(url, 'Export this tab')}${body}
     <p class="muted small">At risk: attendance below ${AT_RISK_ATTENDANCE}% or a course total below ${PASS}%. Totals are so far: out of the assessments marked to date, and include unreleased marks.</p>`);
   return null;
 }
@@ -278,6 +317,10 @@ export async function attendancePage(ctx) {
   const per = courses.map((c) => { const ss = sessions.filter((s) => s.course_id === c.id && (s.closes_at <= now || s.at)); const came = ss.filter((s) => s.at).length; return { c, held: ss.length, came, rate: pct(came, ss.length) }; });
   const total = per.reduce((s, r) => [s[0] + r.came, s[1] + r.held], [0, 0]);
   const rate = pct(...total);
+  const fx = wantExport(ctx.url);
+  if (fx) return exportResponse(fx, { filename: `${account.slug}-my-attendance`, title: `${person.name}: attendance`, subtitle: `${account.name} · ${rate === null ? 'no classes yet' : `${rate}% overall, ${total[0]} of ${total[1]} classes`}`,
+    sheets: [{ name: 'By course', columns: ['Code', 'Title', 'Attended', 'Held', 'Attendance %'], rows: per.map((r) => [r.c.code, r.c.title, r.came, r.held, r.rate]) },
+      { name: 'Classes', columns: ['Date', 'Time (UTC)', 'Course', 'You'], rows: sessions.map((x) => [x.opens_at.slice(0, 10), x.opens_at.slice(11, 16), courses.find((c) => c.id === x.course_id)?.code || '', x.at ? (x.offline ? 'Present (sent later)' : 'Present') : x.closes_at > now ? 'Open now' : 'Absent']) }] });
   return view(ctx, 'Attendance', '/attendance', html`<h1>Attendance</h1>
     <div class="att-hero card"><div class="ring" style="--v:${rate ?? 0}"><svg viewBox="0 0 120 120" aria-hidden="true"><circle class="bg" cx="60" cy="60" r="52"/><circle class="fg ${rate !== null && rate < AT_RISK_ATTENDANCE ? 'low' : ''}" cx="60" cy="60" r="52" pathLength="100"/></svg>
       <div class="ring-v"><b>${rate === null ? '–' : `${rate}%`}</b><small>${total[0]} of ${total[1]} classes</small></div></div>
@@ -285,7 +328,7 @@ export async function attendancePage(ctx) {
       ${openNow.length ? html`<div class="note ok"><b>Open now:</b> ${openNow.map((s) => courses.find((c) => c.id === s.course_id)?.code).join(', ')}</div>` : ''}
       <p><a class="btn" href="/checkin">Type a code</a></p></div></div>
     ${rate !== null && rate < AT_RISK_ATTENDANCE ? html`<div class="note err">Your attendance is below ${AT_RISK_ATTENDANCE}%, the level usually needed to sit the exam.</div>` : ''}
-    <h2>By course</h2>${per.length ? html`<table><tr><th>Course</th><th>Attended</th><th>Rate</th></tr>${per.map((r) => html`<tr><td>${r.c.code} · ${r.c.title}</td><td>${r.came} of ${r.held}</td>
+    <h2>By course</h2>${per.length ? exportBar(ctx.url, 'Download my attendance') : ''}${per.length ? html`<table><tr><th>Course</th><th>Attended</th><th>Rate</th></tr>${per.map((r) => html`<tr><td>${r.c.code} · ${r.c.title}</td><td>${r.came} of ${r.held}</td>
       <td class="${r.rate !== null && r.rate < AT_RISK_ATTENDANCE ? 'bad' : ''}">${r.rate === null ? '–' : html`<span class="meter" style="--v:${r.rate}%"></span> ${r.rate}%`}</td></tr>`)}</table>` : html`<p class="muted">You are not registered for any course.</p>`}
     <h2>Recent classes</h2>${sessions.length ? html`<table><tr><th>Date</th><th>Course</th><th>You</th></tr>${sessions.slice(0, 30).map((s) => html`<tr><td>${fmtDate(s.opens_at.slice(0, 10))} ${s.opens_at.slice(11, 16)}</td><td>${courses.find((c) => c.id === s.course_id)?.code}</td>
       <td>${s.at ? html`<span class="good">Present</span>${s.offline ? html` <span class="tag">sent later</span>` : ''}` : s.closes_at > now ? html`<span class="tag warn-tag">Open now</span>` : html`<span class="bad">Absent</span>`}</td></tr>`)}</table>` : html`<p class="muted">No classes yet.</p>`}`);

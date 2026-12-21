@@ -8,6 +8,7 @@ import { accessFor } from './roles.js';
 import { getAccountBySlug } from './data.js';
 import { landing, login, me, openAccount, join, checkin, checkinApi } from './home.js';
 import { themePage } from './theme.js';
+import { guidePage } from './guide.js';
 import { paletteFrom, DEFAULT_PALETTE } from './palettes.js';
 import { overview, semesters, courses, courseDetail, openCheckin, timetable, people } from './account.js';
 import { calendar } from './calendar.js';
@@ -73,6 +74,7 @@ async function route(request, env) {
   if (path === '/new') return openAccount(ctx);
   if (path === '/join') return join(ctx);
   if (path === '/theme') return themePage(ctx);
+  if (path === '/guide') return guidePage(ctx);
   if (path === '/checkin') return checkin(ctx);
   if (path === '/api/checkin' && method === 'POST') return checkinApi(ctx);
   if (path === '/owner') return ownerConsole(ctx);
