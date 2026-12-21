@@ -12,6 +12,7 @@ const DOMAIN = 'demo.erionka.invalid';
 export const PERSONAS = {
   hod: { id: 'demo-hod', name: 'Dr Ada Okoro (HOD)', email: `hod@${DOMAIN}`, roles: ['hod', 'lecturer'] },
   admin: { id: 'demo-admin', name: 'Mr Tunde Bello (Administrator)', email: `admin@${DOMAIN}`, roles: ['admin'] },
+  coordinator: { id: 'demo-coordinator', name: 'Mrs Ruth Obi (Course coordinator)', email: `coordinator@${DOMAIN}`, roles: ['course_coordinator'] },
   lecturer: { id: 'demo-lecturer', name: 'Dr Ngozi Eze (Lecturer)', email: `lecturer@${DOMAIN}`, roles: ['lecturer'] },
   student: { id: 'demo-student-1', name: 'Chioma Adeyemi (Student)', email: `student1@${DOMAIN}`, roles: ['student'] },
 };
@@ -117,7 +118,7 @@ export async function ensureDemo(env) {
 export function demoExtrasSql(now = nowIso()) {
   const A = DEMO_ACCOUNT;
   const at = (offset) => new Date(Date.now() + offset * 864e5).toISOString();
-  const phones = [['demo-hod', '+234 803 000 0001'], ['demo-admin', '+234 803 000 0002'], ['demo-lecturer', '+234 803 000 0003'], ['demo-lecturer-2', '+234 803 000 0004']];
+  const phones = [['demo-coordinator', '+234 803 000 0005'], ['demo-hod', '+234 803 000 0001'], ['demo-admin', '+234 803 000 0002'], ['demo-lecturer', '+234 803 000 0003'], ['demo-lecturer-2', '+234 803 000 0004']];
   const team = [[9203, 'demo-lecturer-2', A, 'lecturer'], [9203, 'demo-hod', A, 'moderator'], [9204, 'demo-lecturer', A, 'moderator'], [9205, 'demo-lecturer', A, 'lecturer'], [9205, 'demo-hod', A, 'moderator']];
   const oneOff = [[A, 9203, 9103, new Date(day(10) + 'T12:00:00Z').getUTCDay() || 7, 900, 1020, 'demo-lecturer-2', day(10), 40]];
   const materials = [
@@ -179,6 +180,17 @@ export function demoExtrasSql(now = nowIso()) {
   ];
 }
 
+// The course coordinator came after the first demo databases were seeded: add them where missing.
+async function ensureCoordinator(env) {
+  const c = PERSONAS.coordinator;
+  if (await env.DB.prepare('SELECT 1 FROM people WHERE id = ?').bind(c.id).first()) return;
+  const now = nowIso();
+  await env.DB.batch([
+    env.DB.prepare('INSERT OR IGNORE INTO people (id, email, name, phone, created_at) VALUES (?, ?, ?, ?, ?)').bind(c.id, c.email, c.name, '+234 803 000 0005', now),
+    env.DB.prepare("INSERT OR IGNORE INTO roles (person_id, account_id, role, scope, created_at) VALUES (?, ?, 'course_coordinator', '', ?)").bind(c.id, DEMO_ACCOUNT, now),
+  ]);
+}
+
 export async function ensureDemoExtras(env) {
   if (await env.DB.prepare('SELECT 1 FROM assessments WHERE id = 9501').first()) return;
   try {
@@ -204,6 +216,7 @@ export async function demoSignIn(ctx) {
   const next = f.get('next') ? safeNext(f.get('next')) : `/a/${DEMO_SLUG}`;
   await ensureDemo(env);
   await ensureDemoExtras(env);
+  await ensureCoordinator(env);
   let id;
   if (as === 'newstudent') {
     // A fresh demo person with no department yet, to try first-scan registration.
