@@ -77,7 +77,7 @@ export function checkSemester(f) {
 }
 
 // Administrators, HODs and exam officers set the semester dates.
-export const canSetDates = (access) => access.manage || access.has('exam_officer');
+export const canSetDates = (access) => access.setsDates;
 
 export async function semesters(ctx) {
   const { env, account, access, request, url } = ctx;
@@ -361,7 +361,7 @@ export async function people(ctx) {
     }
     if (f.action === 'role') {
       const role = f.role;
-      if (!['admin', 'hod', 'exam_officer', 'level_adviser', 'lecturer'].includes(role)) return back(ctx, '/people', 'Error: choose a role.');
+      if (!['admin', 'hod', 'exam_officer', 'course_coordinator', 'level_adviser', 'lecturer'].includes(role)) return back(ctx, '/people', 'Error: choose a role.');
       const email = String(f.email || '').toLowerCase();
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return back(ctx, '/people', 'Error: enter an email address.');
       const phone = /^\+?[\d\s()-]{7,20}$/.test(f.phone || '') ? f.phone : null;
@@ -393,7 +393,7 @@ export async function people(ctx) {
       <td><form class="inline" method="post"><input type="hidden" name="role_id" value="${s.id}"><input type="hidden" name="person_id" value="${s.person_id}"><input type="hidden" name="role" value="${s.role}"><button class="quiet" name="action" value="remove">Remove</button></form></td></tr>`)}</table>
     <h2>Add staff</h2><form class="box" method="post"><input type="hidden" name="action" value="role">
       <div class="row"><label>Email (their Google account)<input type="email" name="email" required></label><label>Name<input name="name"></label><label>Phone (optional)<input type="tel" name="phone" placeholder="+234 803 123 4567"></label></div>
-      <div class="row"><label>Role<select name="role"><option value="lecturer">Lecturer</option><option value="level_adviser">Level adviser</option><option value="exam_officer">Exam officer</option><option value="hod">Head of Department</option><option value="admin">Account administrator</option></select></label>
+      <div class="row"><label>Role<select name="role"><option value="lecturer">Lecturer</option><option value="level_adviser">Level adviser</option><option value="exam_officer">Exam officer</option><option value="course_coordinator">Course coordinator</option><option value="hod">Head of Department</option><option value="admin">Account administrator</option></select></label>
       <label>Level (advisers)<select name="level">${[100, 200, 300, 400, 500].map((l) => html`<option>${l}</option>`)}</select></label></div><button>Add</button></form>
     <h2>Students (${students.length})</h2>${students.length ? html`<table><tr><th>Matric</th><th>Name</th><th>Level</th><th>Email</th></tr>${students.map((s) => html`<tr><td>${s.matric}</td><td>${s.name}</td><td>${s.level}</td><td class="muted">${s.email}</td></tr>`)}</table>` : html`<p class="muted">No students yet. Share the join code.</p>`}`);
 }

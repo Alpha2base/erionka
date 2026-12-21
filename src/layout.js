@@ -213,7 +213,7 @@ function accountNav(account, access, active) {
   const items = [['', 'Overview'], ['/calendar', 'Calendar'], ['/timetable', 'Timetable'], ['/courses', 'Courses'], ['/assessments', 'Assessments']];
   if (access?.student) items.push(['/attendance', 'Attendance']);
   items.push(['/reports', access?.staff ? 'Reports' : 'My progress'], ['/staff', 'Staff']);
-  if (access?.manage || access?.has?.('exam_officer')) items.push(['/semester', 'Semester dates']);
+  if (access?.setsDates) items.push(['/semester', 'Semester dates']);
   if (access?.manage) items.push(['/people', 'People']);
   return html`<nav class="side">${items.map(([p, label]) => html`<a href="${base + p}" class="${active === p ? 'on' : ''}">${label}</a>`)}</nav>`;
 }

@@ -106,7 +106,7 @@ export async function reports(ctx) {
 
   if (access.staff) {
     const ids = await myCourseIds(env, account.id, person.id);
-    const all = access.manage || access.owner || access.overseer || access.has('exam_officer');
+    const all = access.oversight;
     const { results: list } = await env.DB.prepare(`SELECT c.id, c.code, c.title, c.level, c.units, p.name AS leader, (SELECT COUNT(*) FROM registrations r WHERE r.course_id = c.id) AS students
       FROM courses c LEFT JOIN people p ON p.id = c.lecturer_id WHERE c.account_id = ? AND (? IS NULL OR c.semester_id = ?) ORDER BY c.level, c.code`).bind(account.id, sem?.id ?? null, sem?.id ?? null).all();
     const courses = list.filter((c) => all || ids.teach.has(c.id) || ids.moderate.has(c.id));
@@ -195,7 +195,7 @@ export async function directory(ctx) {
     WHERE r.account_id = ? AND r.role != 'student' GROUP BY p.id ORDER BY p.name`).bind(account.id).all();
   const { results: teach } = await env.DB.prepare(`SELECT c.lecturer_id AS pid, c.code FROM courses c WHERE c.account_id = ? AND c.lecturer_id IS NOT NULL
     UNION SELECT cs.person_id, c.code FROM course_staff cs JOIN courses c ON c.id = cs.course_id WHERE cs.account_id = ?`).bind(account.id, account.id).all();
-  const LABEL = { admin: 'Administrator', hod: 'HOD', exam_officer: 'Exam officer', level_adviser: 'Level adviser', lecturer: 'Lecturer', dean: 'Dean' };
+  const LABEL = { admin: 'Administrator', hod: 'HOD', exam_officer: 'Exam officer', course_coordinator: 'Course coordinator', level_adviser: 'Level adviser', lecturer: 'Lecturer', dean: 'Dean' };
   const initials = (n) => n.replace(/\(.*?\)/g, '').split(/\s+/).filter((w) => /^[A-Z]/.test(w) && !/^(Dr|Prof|Mr|Mrs|Ms)$/.test(w)).slice(0, 2).map((w) => w[0]).join('');
   return view(ctx, 'Staff', '/staff', html`<h1>Staff</h1>${full ? '' : html`<p class="muted">Contact details are visible to staff only.</p>`}
     <div class="people">${results.map((p) => html`<div class="card person" data-tilt><span class="av">${initials(p.name) || '?'}</span><div><b>${p.name}</b>

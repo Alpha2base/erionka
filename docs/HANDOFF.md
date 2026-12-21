@@ -9,7 +9,7 @@ Paste this into a new Claude Code session, with the `Alpha2base/erionka` reposit
 - **Repo:** https://github.com/Alpha2base/erionka (AGPL-3.0). One Cloudflare Worker plus D1. Every push to `main` runs the tests, then deploys through GitHub Actions.
 - **Deploy is waiting on the owner.** The repository needs two secrets, `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. Until they are added, the deploy job skips with a warning. The first deploy creates the D1 database and fills in its id. See `docs/SETUP.md`.
 - **Google sign-in has never been tried live.** It needs `GOOGLE_CLIENT_ID` (a variable) and `GOOGLE_CLIENT_SECRET` (a secret), both set in the Cloudflare dashboard. The redirect URI is `https://<worker address>/auth/callback`.
-- **Tests:** `npm test` runs on Node 22 with no install. 34 tests run the Worker against node:sqlite through a D1 shim (`test/d1-shim.mjs`), which counts queries.
+- **Tests:** `npm test` runs on Node 22 with no install. 35 tests run the Worker against node:sqlite through a D1 shim (`test/d1-shim.mjs`), which counts queries.
 
 ## Code map
 
@@ -19,13 +19,13 @@ Paste this into a new Claude Code session, with the `Alpha2base/erionka` reposit
 | `src/auth.js` | Signed session cookie, Google OAuth, `signValue`/`readValue`, device cookie helpers, `personFromDevice` |
 | `src/qr.js` | Rotating QR: tokens, projector page, status JSON, phone approval, student scan → sign in → register → check in |
 | `src/home.js` | Landing, `/me`, open account, join by code, typed-code check-in and offline queue API |
-| `src/account.js` | Account pages: overview, semester dates (HOD, admin, exam officer), courses with teaching teams, course page, one-save timetable (clash checks), people; `openCheckin` hands over to `openQr` |
+| `src/account.js` | Account pages: overview, semester dates (HOD, admin, exam officer, course coordinator), courses with teaching teams, course page, one-save timetable (clash checks), people; `openCheckin` hands over to `openQr` |
 | `src/calendar.js` | Month, week and day calendar: weekly classes expanded over the lecture period, one-off classes, semester dates and events |
 | `src/teaching.js` | Course materials (links, Drive files, embeds from an allowlist that matches the CSP `frame-src`), assessments (quiz, CA, assignment, exam), question builder, timed answering, automatic marking, mark sheet with paste |
 | `src/reports.js` | Student "My progress" (released results, GPA, attendance), staff analytics, student attendance page, staff directory (contact details for staff only), phone number |
 | `src/demo.js` | Sample department (DEMO_MODE=1); `/auth/demo` accepts `next`, and `as=newstudent` creates a fresh person |
 | `public/` | Static assets served before the Worker: `live.js` (canvas QR and animation), `live.css`, `vendor/qrcode.js` (MIT, qrcode-generator 1.4.4) |
-| `migrations/` | `0001_init.sql`, `0002_qr_devices.sql` (meetings.mode/secret, checkins.device, devices table), `0003_teaching.sql` (course_staff, slot lecturer/date/seats, materials, assessments, questions, submissions, people.phone) |
+| `migrations/` | `0001_init.sql`, `0002_qr_devices.sql` (meetings.mode/secret, checkins.device, devices table), `0004_course_coordinator.sql` (roles table rebuilt to allow `course_coordinator`), `0003_teaching.sql` (course_staff, slot lecturer/date/seats, materials, assessments, questions, submissions, people.phone) |
 
 ## How QR check-in works
 
@@ -55,7 +55,6 @@ Paste this into a new Claude Code session, with the `Alpha2base/erionka` reposit
 5. **Results approval.** Lecturers release results per assessment; there is no HOD or exam-board approval step yet.
 6. **File uploads.** Materials and assignment hand-ins are links (Google Drive). Real uploads need an R2 bucket.
 7. **Embedded Google Forms and Jotforms** do not send marks back; lecturers enter or paste them on the mark sheet.
-8. **"Team leaders"** were asked for alongside admins and HODs for semester dates. No such role exists yet; exam officers were given the right instead.
 
 ## Rules (keep them)
 

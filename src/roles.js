@@ -5,13 +5,14 @@ export const ROLE_LABELS = {
   admin: 'Account administrator',
   hod: 'Head of Department',
   exam_officer: 'Exam officer',
+  course_coordinator: 'Course coordinator',
   level_adviser: 'Level adviser',
   lecturer: 'Lecturer',
   student: 'Student',
   dean: 'Dean',
 };
 
-const STAFF = new Set(['admin', 'hod', 'exam_officer', 'level_adviser', 'lecturer', 'dean']);
+const STAFF = new Set(['admin', 'hod', 'exam_officer', 'course_coordinator', 'level_adviser', 'lecturer', 'dean']);
 const MANAGERS = new Set(['admin', 'hod']);
 
 export async function rolesIn(env, personId, accountId) {
@@ -54,6 +55,10 @@ export async function accessFor(env, person, account, { owner = false } = {}) {
     manage: owner || [...names].some((r) => MANAGERS.has(r)),
     student: has('student'),
     lecturer: has('lecturer'),
+    // Sees every course's assessments and reports, without managing people or courses.
+    oversight: owner || overseer || [...names].some((r) => MANAGERS.has(r) || r === 'exam_officer' || r === 'course_coordinator'),
+    // Sets semester dates.
+    setsDates: owner || [...names].some((r) => MANAGERS.has(r) || r === 'exam_officer' || r === 'course_coordinator'),
     levels: roles.filter((r) => r.role === 'level_adviser').map((r) => Number(r.scope)),
     has,
   };

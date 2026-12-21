@@ -19,7 +19,7 @@ export const QTYPES = { choice: 'Multiple choice', checkbox: 'Checkboxes (pick s
 export async function courseRights(ctx, course) {
   const { env, account, access, person } = ctx;
   const ids = await myCourseIds(env, account.id, person.id);
-  const all = access.manage || access.owner || access.overseer || access.has('exam_officer');
+  const all = access.oversight;
   const teach = access.manage || ids.teach.has(course.id);
   return { teach, moderate: ids.moderate.has(course.id), view: all || teach || ids.moderate.has(course.id), ids };
 }
@@ -141,7 +141,7 @@ export async function assessments(ctx) {
   const { env, account, access, person, request, url } = ctx;
   need(access.member);
   const ids = await myCourseIds(env, account.id, person.id);
-  const seeAll = access.manage || access.owner || access.overseer || access.has('exam_officer');
+  const seeAll = access.oversight;
   if (request.method === 'POST') {
     const f = await form(request);
     const course = await getCourse(ctx, f.course_id);
