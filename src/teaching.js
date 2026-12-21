@@ -4,6 +4,7 @@
 import { html, raw, form, redirect, nowIso, fmtDate, HttpError } from './util.js';
 import { page } from './layout.js';
 import { myCourseIds, studentRecord } from './data.js';
+import { wantExport, exportBar, exportResponse } from './export.js';
 
 const need = (ok, msg = 'You do not have access to this page.') => { if (!ok) throw new HttpError(403, msg); };
 const view = (ctx, title, active, body) => page({ title, person: ctx.person, account: ctx.account, access: ctx.access, active, body, flash: ctx.url.searchParams.get('msg') || '' });
@@ -162,6 +163,13 @@ export async function assessments(ctx) {
       WHERE a.account_id = ? AND a.published = 1 ORDER BY COALESCE(a.due_at, '9999'), a.id`).bind(person.id, person.id, account.id).all();
     const list = results.filter((a) => !tab || a.kind === tab);
     const now = nowIso();
+    const fx = wantExport(url);
+    if (fx && (!access.staff || url.searchParams.get('mine') === '1')) {
+      const status = (a) => (a.released && a.score !== null ? 'Marked' : a.status === 'submitted' || a.status === 'marked' ? 'Handed in' : a.mode === 'offline' ? 'On paper' : a.due_at && now > a.due_at ? 'Closed' : a.status === 'started' ? 'In progress' : 'To do');
+      return exportResponse(fx, { filename: `${account.slug}-my-assessments${tab ? `-${tab}` : ''}`, title: `${person.name}: assessments`, subtitle: `${account.name}${tab ? ` · ${KINDS[tab]} only` : ''}`,
+        sheets: [{ name: 'Assessments', columns: ['Course', 'Assessment', 'Kind', 'Due (UTC)', 'Weight %', 'Status', 'Mark', 'Out of'],
+          rows: list.map((a) => [a.code, a.title, KINDS[a.kind], a.due_at ? a.due_at.slice(0, 16).replace('T', ' ') : '', a.weight, status(a), a.released ? a.score : null, a.max_score]) }] });
+    }
     const state = (a) => (a.released && a.score !== null ? html`<span class="good"><b>${fmt(a.score)}</b> / ${fmt(a.max_score)}</span>`
       : a.status === 'submitted' || a.status === 'marked' ? html`<span class="tag ok-tag">Handed in</span>`
       : a.mode === 'offline' ? html`<span class="muted">On paper</span>`
@@ -171,6 +179,7 @@ export async function assessments(ctx) {
     parts.push(list.length ? html`<div class="alist">${list.map((a) => html`<a class="card arow" href="/a/${account.slug}/assessments/${a.id}">
       <span class="kind k-${a.kind}">${KINDS[a.kind]}</span><span class="t"><b>${a.title}</b><small>${a.code}${a.due_at ? ` · due ${fmtDate(a.due_at.slice(0, 10))} ${a.due_at.slice(11, 16)}` : ''}${a.time_limit_min ? ` · ${a.time_limit_min} min` : ''} · ${fmt(a.weight)}% of the course</small></span>${state(a)}</a>`)}</div>`
       : html`<p class="muted">Nothing here yet.</p>`);
+    if (list.length) parts.push(exportBar(new URL(access.staff ? `?mine=1${tab ? `&kind=${tab}` : ''}` : (tab ? `?kind=${tab}` : '?'), url), 'Download my assessments'));
   }
   if (access.staff) {
     const { results } = await env.DB.prepare(`SELECT a.*, c.code, (SELECT COUNT(*) FROM submissions s WHERE s.assessment_id = a.id AND s.status != 'started') AS handed,
@@ -179,7 +188,11 @@ export async function assessments(ctx) {
     const mine = results.filter((a) => (seeAll || ids.teach.has(a.course_id) || ids.moderate.has(a.course_id)) && (!tab || a.kind === tab));
     const { results: courses } = await env.DB.prepare('SELECT id, code, title FROM courses WHERE account_id = ? ORDER BY code').bind(account.id).all();
     const teachable = courses.filter((c) => access.manage || ids.teach.has(c.id));
-    parts.push(html`${access.student ? html`<h2>Courses I teach</h2>` : ''}${mine.length ? html`<table><tr><th>Course</th><th>Assessment</th><th>Type</th><th>Weight</th><th>Handed in</th><th>Status</th></tr>
+    const fx = wantExport(url);
+    if (fx) return exportResponse(fx, { filename: `${account.slug}-assessments${tab ? `-${tab}` : ''}`, title: `Assessments${tab ? `: ${KINDS[tab]}` : ''}`, subtitle: account.name,
+      sheets: [{ name: 'Assessments', columns: ['Course', 'Assessment', 'Kind', 'Weight %', 'Out of', 'Due (UTC)', 'Handed in', 'Students', 'Status'],
+        rows: mine.map((a) => [a.code, a.title, KINDS[a.kind], a.weight, a.max_score, a.due_at ? a.due_at.slice(0, 16).replace('T', ' ') : '', a.mode === 'offline' ? null : a.handed, a.students, a.released ? 'Results released' : a.published ? 'Published' : 'Draft']) }] });
+    parts.push(html`${access.student ? html`<h2>Courses I teach</h2>` : ''}${mine.length ? exportBar(new URL(tab ? `?kind=${tab}` : '?', url)) : ''}${mine.length ? html`<table><tr><th>Course</th><th>Assessment</th><th>Type</th><th>Weight</th><th>Handed in</th><th>Status</th></tr>
       ${mine.map((a) => html`<tr><td>${a.code}</td><td><a href="/a/${account.slug}/assessments/${a.id}">${a.title}</a></td><td>${KINDS[a.kind]}</td><td>${fmt(a.weight)}%</td><td>${a.mode === 'offline' ? '–' : `${a.handed} of ${a.students}`}</td>
       <td>${a.released ? html`<span class="tag ok-tag">Results released</span>` : a.published ? html`<span class="tag">Published</span>` : html`<span class="tag warn-tag">Draft</span>`}</td></tr>`)}</table>` : html`<p class="muted">No assessments yet.</p>`}
       ${teachable.length ? html`<h2>New assessment</h2><form class="box" method="post"><div class="row">
@@ -436,7 +449,7 @@ async function answerPost(ctx, a) {
 // ---------------------------------------------------------------- mark sheet
 
 export async function marks(ctx, id) {
-  const { env, account, person, request } = ctx;
+  const { env, account, person, request, url } = ctx;
   const a = await getAssessment(ctx, id);
   const rights = await courseRights(ctx, { id: a.course_id });
   need(rights.view);
@@ -483,10 +496,24 @@ export async function marks(ctx, id) {
   }
   const qs = a.mode === 'online' ? await questionsOf(ctx, a.id) : [];
   const done = list.filter((s) => s.score !== null && s.score !== undefined);
+  const fx = wantExport(url);
+  if (fx) {
+    const answersOf = (s) => { try { return JSON.parse(s.answers || '{}'); } catch { return {}; } };
+    const pass = done.filter((s) => (s.score / a.max_score) * 100 >= 40).length;
+    const mean = done.length ? done.reduce((t, s) => t + s.score, 0) / done.length : null;
+    const sheets = [{ name: 'Marks', columns: ['Matric', 'Name', 'Handed in (UTC)', ...(a.mode === 'online' ? ['Automatic'] : []), 'Mark', 'Out of', 'Percent', 'Feedback'],
+      rows: list.map((s) => [s.matric || '', s.name, s.submitted_at ? s.submitted_at.slice(0, 16).replace('T', ' ') : '', ...(a.mode === 'online' ? [s.auto_score ?? null] : []), s.score ?? null, a.max_score,
+        s.score === null || s.score === undefined ? null : Math.round((s.score / a.max_score) * 1000) / 10, s.feedback || '']) }];
+    if (qs.length) sheets.push({ name: 'Answers', columns: ['Matric', 'Name', ...qs.map((q, i) => `Q${i + 1}. ${q.prompt}`.slice(0, 80))],
+      rows: list.filter((s) => s.answers).map((s) => [s.matric || '', s.name, ...qs.map((q) => { const v = answersOf(s)[q.id]; return Array.isArray(v) ? v.join('; ') : v ?? ''; })]) });
+    return exportResponse(fx, { filename: `${a.code}-${a.title}-marks`, title: `${a.code} ${a.title}: mark sheet`,
+      subtitle: `${KINDS[a.kind]} · out of ${fmt(a.max_score)} · weight ${fmt(a.weight)}% · ${done.length} of ${list.length} marked · average ${mean === null ? '-' : fmt(mean)} · ${done.length ? Math.round((pass / done.length) * 100) : 0}% passed · ${a.released ? 'released' : 'not released'}`, sheets });
+  }
   const ro = !rights.teach;
   const answersOf = (s) => { try { return JSON.parse(s.answers || '{}'); } catch { return {}; } };
   return view(ctx, `Marks · ${a.title}`, '/assessments', html`<p class="crumbs"><a href="/a/${account.slug}/assessments">Assessments</a> › <a href="/a/${account.slug}/assessments/${a.id}">${a.title}</a></p>
     <h1>Marks</h1><p class="muted">${a.code} · out of ${fmt(a.max_score)} · ${done.length} of ${list.length} marked · ${a.released ? 'released to students' : 'not released yet'}</p>
+    ${exportBar(url, 'Download mark sheet')}
     <form method="post"><fieldset ${ro ? 'disabled' : ''}><table class="marks"><tr><th>Matric</th><th>Name</th><th>Handed in</th>${a.mode === 'online' ? html`<th>Automatic</th>` : ''}<th>Mark</th><th>Feedback</th></tr>
     ${list.map((s) => html`<tr><td>${s.matric || ''}</td><td>${s.name}${s.link ? html`<br><a class="small" href="${s.link}" target="_blank" rel="noopener noreferrer">Their work ↗</a>` : ''}
       ${a.mode === 'online' && s.answers ? html`<details class="small"><summary>Answers</summary><ol>${qs.map((q) => { const v = answersOf(s)[q.id]; const m = markOne(q, v); return html`<li>${q.prompt}: <b>${Array.isArray(v) ? v.join('; ') : v ?? '–'}</b> ${m === null ? html`<span class="tag warn-tag">by hand, ${fmt(q.points)} pts</span>` : m ? '✓' : '✗'}</li>`; })}</ol></details>` : ''}</td>

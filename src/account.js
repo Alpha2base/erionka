@@ -9,6 +9,7 @@ import { currentSemester, studentCount, slotsFor, studentRecord, audit, courseTe
 import { materialsSection, courseRights } from './teaching.js';
 import { takeForm, MODES } from './attendance.js';
 import { dashboard } from './dashboard.js';
+import { wantExport, exportBar, exportResponse } from './export.js';
 import { findClashes, clashesFor, describeClash } from './timetable.js';
 
 export const CATEGORIES = { C: 'Compulsory', E: 'Elective', O: 'Optional' };
@@ -216,7 +217,7 @@ export async function courses(ctx) {
 
 // One course: details, team, materials and assessments for everyone in it; attendance for staff.
 export async function courseDetail(ctx, courseId) {
-  const { env, account, access, person, request } = ctx;
+  const { env, account, access, person, request, url } = ctx;
   const c = await env.DB.prepare('SELECT c.*, p.name AS lecturer FROM courses c LEFT JOIN people p ON p.id = c.lecturer_id WHERE c.id = ? AND c.account_id = ?').bind(courseId, account.id).first();
   if (!c) throw new HttpError(404, 'Course not found.');
   const rights = await courseRights(ctx, c);
@@ -256,13 +257,28 @@ export async function courseDetail(ctx, courseId) {
     ${rights.teach ? html`<p><a class="btn quiet" href="/a/${account.slug}/assessments">New assessment</a></p>` : ''}`);
   if (access.staff) {
     const { results: meetings } = await env.DB.prepare('SELECT m.*, (SELECT COUNT(*) FROM checkins k WHERE k.meeting_id = m.id) AS present FROM meetings m WHERE m.course_id = ? AND m.account_id = ? ORDER BY m.opens_at DESC').bind(c.id, account.id).all();
-    const { results: students } = await env.DB.prepare(`SELECT p.name, s.matric, (SELECT COUNT(*) FROM checkins k JOIN meetings m ON m.id = k.meeting_id WHERE m.course_id = ? AND k.person_id = p.id) AS attended
+    const { results: students } = await env.DB.prepare(`SELECT p.id, p.name, p.email, s.matric, s.level, (SELECT COUNT(*) FROM checkins k JOIN meetings m ON m.id = k.meeting_id WHERE m.course_id = ? AND k.person_id = p.id) AS attended
       FROM registrations r JOIN people p ON p.id = r.person_id LEFT JOIN students s ON s.person_id = p.id AND s.account_id = r.account_id
       WHERE r.course_id = ? AND r.account_id = ? ORDER BY s.matric`).bind(c.id, c.id, account.id).all();
     const total = meetings.length;
     const pct = (n) => (total ? Math.round((n / total) * 100) : 0);
+    const fx = wantExport(url);
+    if (fx) {
+      // Class list, plus a grid of who came to which class.
+      const { results: ks } = await env.DB.prepare('SELECT k.meeting_id, k.person_id FROM checkins k JOIN meetings m ON m.id = k.meeting_id WHERE m.course_id = ? AND m.account_id = ?').bind(c.id, account.id).all();
+      const came = new Set(ks.map((k) => `${k.meeting_id}:${k.person_id}`));
+      const order = meetings.slice().reverse();
+      return exportResponse(fx, { filename: `${c.code}-class-list`, title: `${c.code} ${c.title}: class list and attendance`,
+        subtitle: `${account.name} · ${c.level} level · ${CATEGORIES[c.category] || ''} · ${students.length} students · ${total} classes`,
+        sheets: [
+          { name: 'Class list', columns: ['Matric', 'Name', 'Level', 'Email', 'Classes attended', 'Classes held', 'Attendance %'], rows: students.map((x) => [x.matric || '', x.name, x.level ?? null, x.email, x.attended, total, total ? pct(x.attended) : null]) },
+          fx === 'pdf' && order.length > 14 ? null : { name: 'Attendance grid', columns: ['Matric', 'Name', ...order.map((m) => m.opens_at.slice(5, 16).replace('T', ' '))],
+            rows: students.map((x) => [x.matric || '', x.name, ...order.map((m) => (came.has(`${m.id}:${x.id}`) ? 'P' : 'A'))]) },
+        ] });
+    }
     parts.push(html`${rights.teach ? html`<h2 id="take">Take attendance</h2>${takeForm(account, c)}` : ''}
     <h2>Attendance (${total} class${total === 1 ? '' : 'es'})</h2>
+    ${students.length ? exportBar(url, 'Download class list') : ''}
     ${students.length ? html`<table><tr><th>Matric</th><th>Name</th><th>Attended</th><th>Rate</th></tr>${students.map((s) => html`<tr><td>${s.matric || ''}</td><td>${s.name}</td><td>${s.attended} of ${total}</td><td class="${total && pct(s.attended) < 75 ? 'bad' : ''}">${pct(s.attended)}%</td></tr>`)}</table>
       <p class="muted">Red: below the 75% usually needed to sit the exam.</p>` : html`<p class="muted">No students registered.</p>`}
     <h2>Classes</h2>${meetings.length ? html`<table><tr><th>Date</th><th>How</th><th>Code</th><th>Present</th><th></th></tr>${meetings.map((m) => html`<tr><td>${m.opens_at.slice(0, 16).replace('T', ' ')} UTC</td><td>${MODES[m.mode] || 'Typed code'}</td><td>${m.mode === 'manual' ? '–' : m.code}</td><td>${m.present} of ${students.length}</td>

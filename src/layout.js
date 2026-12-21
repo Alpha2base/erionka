@@ -197,6 +197,15 @@ fieldset.rolepick{border:0;padding:0;margin:0;display:grid;grid-template-columns
 .rolepick .tick{align-items:flex-start;padding:10px 12px}.rolepick .tick span{display:grid;gap:2px}.rolepick .tick small{color:var(--muted);font-size:12px}
 .join-form:not(:has(input[value=student]:checked)) .student-only{display:none}
 .tiles.enter-tiles{grid-template-columns:repeat(auto-fill,minmax(220px,1fr))}.enter-tiles .tl{font-size:16px;color:var(--ink)}.enter-tiles small{flex:1;margin:4px 0 8px}.enter-tiles .go{font-weight:700;color:var(--accent);font-size:14px}
+.export-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:10px 0 12px}.export-bar>span{font-size:13px;font-weight:650;color:var(--muted);margin-right:2px}
+.export-bar a::before{content:"";display:inline-block;width:9px;height:11px;margin-right:6px;vertical-align:-1px;border-radius:2px;background:currentColor;opacity:.75;clip-path:polygon(0 0,65% 0,100% 30%,100% 100%,0 100%)}
+.export-bar .ex-xlsx{color:#107c41}.export-bar .ex-pdf{color:#c62828}.export-bar .ex-csv{color:var(--muted)}
+.guide .lead{max-width:640px}ol.steps{list-style:none;padding:0;margin:18px 0;display:grid;gap:14px;perspective:1100px;counter-reset:s}
+.step{display:flex;gap:16px;align-items:flex-start;padding:16px 18px;animation:stepin .7s var(--ease) both;animation-delay:calc(var(--i) * 70ms)}.step h3{margin:2px 0 4px;font-size:16px}.step p{margin:0;color:var(--muted);font-size:14px;max-width:760px}
+@keyframes stepin{from{opacity:0;transform:translateY(24px) rotateX(-28deg)}}
+.coin3d{flex:none;width:46px;height:46px;border-radius:50%;display:grid;place-items:center;color:#fff;font-size:18px;background:radial-gradient(circle at 32% 28%,rgba(255,255,255,.55),transparent 40%),linear-gradient(135deg,var(--accent),var(--accent2));box-shadow:0 5px 0 var(--deep),0 14px 22px -8px var(--glow);transform:translateZ(30px) rotateY(-14deg);transition:transform .6s var(--ease)}
+.step:hover .coin3d{transform:translateZ(40px) rotateY(340deg)}
+@media (prefers-reduced-motion:reduce){.step{animation:none}.coin3d{transition:none}}
 @media (max-width:520px){.tiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.tile{min-height:110px;padding:12px}.tile .tv{font-size:22px}}
 .tiles.demo-tiles{grid-template-columns:repeat(auto-fill,minmax(300px,1fr))}.demo-tiles .tile{min-height:170px}.demo-tiles .tl{font-size:15px;color:var(--ink)}.demo-tiles small{flex:1;margin:4px 0 12px}.demo-tiles button{align-self:flex-start;font-size:14px;padding:8px 14px}
 @media (max-width:520px){.tiles.demo-tiles,.tiles.enter-tiles{grid-template-columns:1fr}.demo-tiles .tile{min-height:0}}

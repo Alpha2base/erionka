@@ -4,6 +4,7 @@
 import { html, raw, fmtTime } from './util.js';
 import { slotsFor, myCourseIds } from './data.js';
 import { findClashes } from './timetable.js';
+import { GUIDE, guideRoleFor } from './guide.js';
 
 // Small line icons (24x24, stroke), drawn inline so there is nothing extra to download.
 const ICONS = {
@@ -65,7 +66,9 @@ export async function dashboard(ctx, sem) {
   const events = (await env.DB.prepare(`SELECT COUNT(*) AS n FROM events WHERE account_id = ? AND end_date >= ? AND start_date <= ? ${access.staff ? '' : "AND visibility != 'staff'"}`)
     .bind(account.id, today, in7.slice(0, 10)).first()).n;
 
+  const role = guideRoleFor(access);
   const tiles = [
+    { href: `/guide?role=${role}`, ic: 'book', label: 'How to use', value: `${GUIDE[role].steps.length} steps`, sub: 'guide and PDF manual' },
     { href: `${base}/timetable`, ic: 'clock', label: 'Today', value: slots.length, sub: next ? `Next: ${next.code} ${fmtTime(next.start_min)}` : slots.length ? 'Done for the day' : 'No classes' },
     { href: `${base}/calendar`, ic: 'calendar', label: 'Calendar', value: events, sub: 'events in 7 days' },
   ];

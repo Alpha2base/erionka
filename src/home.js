@@ -42,7 +42,7 @@ export function landing(ctx) {
   <section class="entrance reveal"><h2>Come in as</h2>
     <p class="muted">Choose who you are. You sign in with Google, enter your department's join code, and someone in the department approves you.</p>
     <div class="tiles enter-tiles">${Object.entries(JOIN_ROLES).map(([k, r]) => html`<a class="tile" href="/join?as=${k}" data-tilt><span class="ti">${icon(joinIcon[k])}</span><b class="tl">${r.label}</b><small>${r.what}</small><span class="go">Join as ${r.label.split(' (')[0].toLowerCase()} &rarr;</span></a>`)}</div>
-    <p class="muted">Opening a new department instead? <a href="/new">Open an account</a>.</p></section>
+    <p class="muted">Opening a new department instead? <a href="/new">Open an account</a>. New here? Read <a href="/guide">how to use Erionka</a>, or download the <a href="/guide?all=1&amp;format=pdf">PDF manual</a>.</p></section>
   <div class="stats">
     <div class="card" data-tilt><div class="k">Free for up to</div><div class="v" data-count="50">50</div><div class="k">students per account</div></div>
     <div class="card" data-tilt><div class="k">Check-in code changes every</div><div class="v" data-count="10">10</div><div class="k">seconds</div></div>
