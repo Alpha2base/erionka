@@ -1,7 +1,9 @@
-// Timetable clash checks. A slot is { id, day, start_min, end_min, venue_id, lecturer_id, level, code, venue }.
+// Timetable clash checks. A slot is { id, day, start_min, end_min, venue_id, lecturer_id, level, code, venue, on_date }.
 // Two slots clash when they overlap in time on the same day and share a venue, a lecturer or a level.
 
-export const overlaps = (a, b) => a.day === b.day && a.start_min < b.end_min && b.start_min < a.end_min;
+// A class with on_date happens once; without, it repeats every week. Two one-off classes on different dates never meet.
+export const overlaps = (a, b) => a.day === b.day && (!a.on_date || !b.on_date || a.on_date === b.on_date)
+  && a.start_min < b.end_min && b.start_min < a.end_min;
 
 export function findClashes(slots) {
   const out = [];

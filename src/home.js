@@ -81,6 +81,7 @@ export async function me(ctx) {
   classes.sort((a, b) => a.start_min - b.start_min);
   return page({ title: 'My page', person, flash: flash(url), body: html`<h1>${person.name}</h1><p class="muted">${person.email}</p>
     ${isOwner(env, person) ? html`<p><a class="btn" href="/owner">Owner console</a></p>` : ''}
+    ${results.some((r) => r.role !== 'student') ? html`<form class="box" method="post" action="/me/phone"><label>My phone number (staff in my accounts can see it; students cannot)<input type="tel" name="phone" value="${person.phone || ''}" placeholder="+234 803 123 4567" maxlength="20"></label><button class="quiet">Save phone number</button></form>` : ''}
     <h2>My accounts</h2>${accounts.size ? html`<table><tr><th>Account</th><th>My roles</th></tr>${[...accounts.values()].map((a) => html`<tr><td><a href="/a/${a.slug}">${a.name}</a>${a.institution ? html` <span class="muted">· ${a.institution}</span>` : ''}</td><td>${a.roles.join(', ')}</td></tr>`)}</table>`
       : html`<p class="muted">You are not in any account yet.</p>`}
     ${pending.length ? html`<p class="muted">Waiting for approval: ${pending.map((p) => `${p.name} (${p.role})`).join(', ')}</p>` : ''}

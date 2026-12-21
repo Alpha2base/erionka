@@ -112,10 +112,86 @@ export async function ensureDemo(env) {
   }
 }
 
+// Teaching extras (course teams, materials, assessments with marks, a one-off class, staff phones).
+// Seeded separately, so demo databases created before these features get them too. Marker: assessment 9501.
+export function demoExtrasSql(now = nowIso()) {
+  const A = DEMO_ACCOUNT;
+  const at = (offset) => new Date(Date.now() + offset * 864e5).toISOString();
+  const phones = [['demo-hod', '+234 803 000 0001'], ['demo-admin', '+234 803 000 0002'], ['demo-lecturer', '+234 803 000 0003'], ['demo-lecturer-2', '+234 803 000 0004']];
+  const team = [[9203, 'demo-lecturer-2', A, 'lecturer'], [9203, 'demo-hod', A, 'moderator'], [9204, 'demo-lecturer', A, 'moderator'], [9205, 'demo-lecturer', A, 'lecturer'], [9205, 'demo-hod', A, 'moderator']];
+  const oneOff = [[A, 9203, 9103, new Date(day(10) + 'T12:00:00Z').getUTCDay() || 7, 900, 1020, 'demo-lecturer-2', day(10), 40]];
+  const materials = [
+    [A, 9203, 'link', 'Reading: Operating system (overview)', 'https://en.wikipedia.org/wiki/Operating_system', 'Read before week 3.', 'demo-lecturer', now],
+    [A, 9203, 'link', 'Reading: Process scheduling', 'https://en.wikipedia.org/wiki/Scheduling_(computing)', null, 'demo-lecturer', now],
+    [A, 9204, 'link', 'Reading: Relational databases', 'https://en.wikipedia.org/wiki/Relational_database', null, 'demo-hod', now],
+  ];
+  // id, course, kind, title, instructions, mode, max, weight, opens, due, limit, published, released
+  const asm = [
+    [9501, 9203, 'quiz', 'Quiz 1: Processes and threads', 'Answer all four questions. 15 minutes.', 'online', 10, 10, at(-14), at(-10), 15, 1, 1],
+    [9502, 9203, 'ca', 'CA test 1', 'Written test in class.', 'offline', 20, 20, null, at(-7), null, 1, 1],
+    [9503, 9203, 'assignment', 'Assignment: scheduler simulation', 'Write a round-robin scheduler simulation and share the Google Drive link to your report.', 'upload', 30, 10, at(-3), at(9), null, 1, 0],
+    [9504, 9203, 'exam', 'Examination', 'Written examination in the exam period.', 'offline', 70, 60, null, null, null, 1, 0],
+    [9505, 9204, 'quiz', 'Quiz 1: SQL basics', 'Four short questions.', 'online', 10, 10, at(-12), at(-8), 10, 1, 1],
+    [9506, 9204, 'ca', 'CA test 1', 'Written test in class.', 'offline', 20, 20, null, at(-5), null, 1, 1],
+    [9507, 9205, 'quiz', 'Quiz 1: The OSI model', 'Open now. You have 10 minutes once you start.', 'online', 6, 10, at(-1), at(7), 10, 1, 0],
+  ].map(([id, c, k, t, ins, mode, max, w, o, d, lim, pub, rel]) => [id, A, c, k, t, ins, mode, max, w, o, d, lim, 0, pub, rel, 'demo-lecturer', now]);
+  const J = JSON.stringify;
+  // id, assessment, position, type, prompt, options, answer, points
+  const qs = [
+    [9601, 9501, 1, 'choice', 'Which state is a process in while it waits for input/output?', J(['Running', 'Ready', 'Blocked', 'Terminated']), J('Blocked'), 2],
+    [9602, 9501, 2, 'checkbox', 'Which of these do threads of one process share?', J(['Address space', 'Stack', 'Open files', 'Program counter']), J(['Address space', 'Open files']), 3],
+    [9603, 9501, 3, 'short', 'What is the name for switching the CPU from one process to another?', null, J('context switch|context switching'), 2],
+    [9604, 9501, 4, 'number', 'Three processes take 3, 6 and 9 ms and run first come, first served. What is the average waiting time in ms?', null, J('5'), 3],
+    [9605, 9505, 1, 'choice', 'Which SQL statement removes rows from a table?', J(['DROP', 'DELETE', 'REMOVE', 'TRUNCATE COLUMN']), J('DELETE'), 3],
+    [9606, 9505, 2, 'dropdown', 'Which key uniquely identifies a row?', J(['Foreign key', 'Primary key', 'Index']), J('Primary key'), 2],
+    [9607, 9505, 3, 'short', 'Which clause filters groups after GROUP BY?', null, J('having'), 3],
+    [9608, 9505, 4, 'scale', 'How confident are you writing joins? (not marked)', J(['1', '2', '3', '4', '5']), null, 2],
+    [9609, 9507, 1, 'choice', 'How many layers does the OSI model have?', J(['4', '5', '7', '9']), J('7'), 2],
+    [9610, 9507, 2, 'dropdown', 'Which layer does IP belong to?', J(['Data link', 'Network', 'Transport', 'Session']), J('Network'), 2],
+    [9611, 9507, 3, 'paragraph', 'In two sentences, explain why layering helps.', null, null, 2],
+  ].map(([id, a, pos, type, prompt, opts, ans, pts]) => [id, A, a, pos, type, prompt, opts, ans, pts, 1]);
+  const subs = [];
+  for (let i = 1; i <= 40; i++) {
+    const id = i === 1 ? PERSONAS.student.id : `demo-student-${i}`;
+    const weak = i % 7 === 0, f = ((i * 37) % 11) / 10;   // a spread of results; every seventh student struggles
+    const mark = (max, lo, hi) => Math.round((weak ? 0.2 + f * 0.25 : lo + f * (hi - lo)) * max);
+    const ca1 = mark(20, 0.45, 0.95), ca2 = mark(20, 0.4, 0.9);
+    // Quiz answers: each student gets some questions right, and the mark follows from the answers.
+    const ok = (k) => (weak ? (i + k) % 3 === 0 : (i + k) % 4 !== 0);
+    const a1 = { 9601: ok(1) ? 'Blocked' : 'Ready', 9602: ok(2) ? ['Address space', 'Open files'] : ['Address space', 'Stack'], 9603: ok(3) ? 'context switch' : 'interrupt', 9604: ok(4) ? '5' : '6' };
+    const quiz1 = (ok(1) ? 2 : 0) + (ok(2) ? 3 : 0) + (ok(3) ? 2 : 0) + (ok(4) ? 3 : 0);
+    const a2 = { 9605: ok(2) ? 'DELETE' : 'DROP', 9606: ok(3) ? 'Primary key' : 'Index', 9607: ok(4) ? 'HAVING' : 'WHERE', 9608: String(1 + (i % 5)) };
+    const quiz2 = (ok(2) ? 3 : 0) + (ok(3) ? 2 : 0) + (ok(4) ? 3 : 0) + 2;   // the confidence scale is marked by hand: 2 for answering
+    subs.push([A, 9501, id, 'marked', J(a1), null, quiz1, quiz1, null, at(-12), at(-12), 'demo-lecturer', at(-10)]);
+    subs.push([A, 9502, id, 'marked', null, null, null, ca1, ca1 < 8 ? 'See me about this.' : null, null, at(-7), 'demo-lecturer', at(-6)]);
+    subs.push([A, 9505, id, 'marked', J(a2), null, quiz2 - 2, quiz2, null, at(-10), at(-10), 'demo-hod', at(-8)]);
+    subs.push([A, 9506, id, 'marked', null, null, null, ca2, null, null, at(-5), 'demo-hod', at(-4)]);
+    if (i % 2 === 0) subs.push([A, 9503, id, 'submitted', null, `https://drive.google.com/file/d/demo-report-${i}/view`, null, null, null, at(-1), at(-1), null, null]);
+  }
+  return [
+    ...phones.map(([id, ph]) => `UPDATE people SET phone = ${lit(ph)} WHERE id = ${lit(id)} AND phone IS NULL`),
+    ...inserts('course_staff', ['course_id', 'person_id', 'account_id', 'role'], team),
+    ...inserts('slots', ['account_id', 'course_id', 'venue_id', 'day', 'start_min', 'end_min', 'lecturer_id', 'on_date', 'seats'], oneOff),
+    ...inserts('materials', ['account_id', 'course_id', 'kind', 'title', 'url', 'note', 'created_by', 'created_at'], materials),
+    ...inserts('assessments', ['id', 'account_id', 'course_id', 'kind', 'title', 'instructions', 'mode', 'max_score', 'weight', 'opens_at', 'due_at', 'time_limit_min', 'shuffle', 'published', 'released', 'created_by', 'created_at'], asm),
+    ...inserts('questions', ['id', 'account_id', 'assessment_id', 'position', 'type', 'prompt', 'options', 'answer', 'points', 'required'], qs),
+    ...inserts('submissions', ['account_id', 'assessment_id', 'person_id', 'status', 'answers', 'link', 'auto_score', 'score', 'feedback', 'started_at', 'submitted_at', 'marked_by', 'marked_at'], subs),
+  ];
+}
+
+export async function ensureDemoExtras(env) {
+  if (await env.DB.prepare('SELECT 1 FROM assessments WHERE id = 9501').first()) return;
+  try {
+    await env.DB.batch(demoExtrasSql().map((sql) => env.DB.prepare(sql)));
+  } catch (e) {
+    if (!(await env.DB.prepare('SELECT 1 FROM assessments WHERE id = 9501').first())) throw e;
+  }
+}
+
 export function demoPage(ctx) {
   if (ctx.env.DEMO_MODE !== '1') throw new HttpError(404, 'Not found');
   return page({ title: 'Demo', person: ctx.person, body: html`<h1>Try the pilot demo</h1>
-    <p>A sample Computer Science department with 40 students at 300 level, six courses, a timetable (with one clash on purpose) and some attendance. Everything is made up. Pick who to be:</p>
+    <p>A sample Computer Science department with 40 students at 300 level, six courses, a timetable (with one clash on purpose), attendance, quizzes and marks. Everything is made up. Pick who to be:</p>
     <table>${Object.entries(PERSONAS).map(([k, p]) => html`<tr><td>${p.name}</td><td><form class="inline" method="post" action="/auth/demo"><input type="hidden" name="as" value="${k}"><button>Sign in as ${k}</button></form></td></tr>`)}</table>
     <p class="muted">Changes you make in the demo are visible to other visitors.</p>` });
 }
@@ -127,6 +203,7 @@ export async function demoSignIn(ctx) {
   const as = f.get('as');
   const next = f.get('next') ? safeNext(f.get('next')) : `/a/${DEMO_SLUG}`;
   await ensureDemo(env);
+  await ensureDemoExtras(env);
   let id;
   if (as === 'newstudent') {
     // A fresh demo person with no department yet, to try first-scan registration.

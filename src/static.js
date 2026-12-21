@@ -15,7 +15,7 @@ export const ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"
 
 // Network first; when offline, fall back to the last copy of the page (so /checkin opens without data).
 export const SERVICE_WORKER = `
-const CACHE = 'erionka-v2';
+const CACHE = 'erionka-v3';
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['/checkin', '/app.js']).catch(() => {}))); self.skipWaiting(); });
 self.addEventListener('activate', (e) => { e.waitUntil(self.clients.claim()); });
 self.addEventListener('fetch', (e) => {
@@ -60,6 +60,26 @@ export const APP_JS = `
   }
   window.addEventListener('online', flush);
   flush();
+  // A select marked data-autosubmit sends its form as soon as it changes (CSP forbids inline onchange).
+  document.querySelectorAll('select[data-autosubmit]').forEach(function (s) {
+    s.addEventListener('change', function () { if (s.form) s.form.submit(); });
+  });
+  // Timed assessments: count down and hand the answers in when time runs out.
+  var cd = document.getElementById('countdown');
+  if (cd) {
+    var ends = Date.parse(cd.getAttribute('data-ends')), out = cd.querySelector('b'), sent = false;
+    (function step() {
+      var left = Math.max(0, Math.round((ends - Date.now()) / 1000));
+      out.textContent = Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0');
+      if (left <= 60) cd.classList.add('low');
+      if (left > 0) { setTimeout(step, 1000); return; }
+      var quiz = document.getElementById('quiz');
+      if (!quiz || sent) return;
+      sent = true; out.textContent = 'handing in';
+      var h = document.createElement('input'); h.type = 'hidden'; h.name = 'auto'; h.value = '1';
+      quiz.appendChild(h); quiz.noValidate = true; quiz.submit();
+    })();
+  }
 })();
 // Interface motion: 3D tilt on cards, the landing scene that turns when dragged, numbers that count up,
 // sections that rise into view, and a ripple on buttons. All of it stops when the phone asks for reduced motion.
