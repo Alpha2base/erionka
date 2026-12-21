@@ -90,7 +90,7 @@ test('the handbook: 3D chapter wheel, contents, chapters with links, demo button
   assert.match(g, /<link rel="stylesheet" href="\/guide\.css">/);
   assert.match(g, /id="wheel"/);
   assert.match(g, /<aside class="toc" id="contents"/);
-  for (const id of ['welcome', 'join', 'timetable', 'attendance', 'checkin', 'assessments', 'marking', 'reports', 'exports', 'faq', 'glossary']) {
+  for (const id of ['welcome', 'join', 'timetable', 'attendance', 'checkin', 'assessments', 'marking', 'transcript', 'notifications', 'themes', 'reports', 'exports', 'faq', 'glossary']) {
     assert.match(g, new RegExp(`<section class="chapter[^"]*" id="${id}"`), id);
     assert.match(g, new RegExp(`href="#${id}"`), `contents link to ${id}`);
   }
@@ -100,4 +100,14 @@ test('the handbook: 3D chapter wheel, contents, chapters with links, demo button
   const m = await get('/guide?all=1&format=pdf');
   assert.equal(m.type, 'application/pdf');
   assert.match(text(m.bytes), /Troubleshooting/);
+});
+
+test('the handbook covers moderation, registration rules, transcripts, import, notifications and settings', async () => {
+  const { get } = await setup();
+  const staff = text((await get('/guide?role=admin')).bytes);
+  for (const id of ['moderation', 'joiners', 'transcript', 'import', 'notifications', 'settings']) assert.match(staff, new RegExp(`<section class="chapter[^"]*" id="${id}"`), id);
+  assert.match(staff, /Registration rules/);
+  assert.match(staff, /Different types for different programmes/);
+  const pdf = text((await get('/guide?all=1&format=pdf')).bytes);
+  assert.match(pdf, /CGPA and transcripts/);
 });
