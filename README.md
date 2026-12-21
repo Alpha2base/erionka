@@ -14,7 +14,7 @@ This is the pilot (build-order modules 1 to 3):
 | Calendar | Semester dates chosen by date, events with audiences (everyone, staff, one level, one course), holidays and closures |
 | Courses and attendance | Courses and lecturers, student course registration, weekly timetable with venue, lecturer and level clash checks, rotating circular QR check-in (changes every 10 s, Gmail sign-up on first scan, remembered phone after, new phone needs the lecturer), typed-code fallback, offline check-in, attendance rates against 75% |
 
-Since the pilot: assessments with moderation before results are released (exams by the HOD, other work by another tutor on the course), a time zone per account set from its country, each account's own privacy notice, a notification inbox with free WhatsApp or email hand-off, and lecturer review of students who joined a course by scanning in class.
+Since the pilot: assessments with moderation before results are released (exams by the HOD, other work by another tutor on the course), a time zone per account set from its country, each account's own privacy notice, a notification inbox with free WhatsApp or email hand-off, and lecturer review of students who joined a course by scanning in class. Course registration windows with fewest and most units per semester, C/E/O types that differ by programme, CGPA and transcripts across semesters (class of degree, carry-overs), and import of students, courses and marks from Excel or CSV.
 
 Next: CA and grading schemes, exams and results, rota, analytics, subscriptions. See [docs/PLAN.md](docs/PLAN.md).
 

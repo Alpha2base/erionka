@@ -178,16 +178,6 @@ export function demoExtrasSql(now = nowIso()) {
     ...inserts('assessments', ['id', 'account_id', 'course_id', 'kind', 'title', 'instructions', 'mode', 'max_score', 'weight', 'opens_at', 'due_at', 'time_limit_min', 'shuffle', 'published', 'released', 'created_by', 'created_at'], asm),
     ...inserts('questions', ['id', 'account_id', 'assessment_id', 'position', 'type', 'prompt', 'options', 'answer', 'points', 'required'], qs),
     ...inserts('submissions', ['account_id', 'assessment_id', 'person_id', 'status', 'answers', 'link', 'auto_score', 'score', 'feedback', 'started_at', 'submitted_at', 'marked_by', 'marked_at'], subs),
-    // Moderation: released results were moderated; the CSC 311 quiz waits for another tutor on its team.
-    `UPDATE assessments SET moderation = 'approved', moderated_by = 'demo-hod', moderated_at = ${lit(now)} WHERE account_id = ${lit(A)} AND released = 1`,
-    `UPDATE assessments SET moderation = 'requested', moderation_by = 'demo-lecturer-2' WHERE account_id = ${lit(A)} AND id = 9507`,
-    ...inserts('notifications', ['account_id', 'person_id', 'kind', 'body', 'link', 'created_at'], [
-      [A, 'demo-lecturer', 'moderation', 'Prof Bayo Ade asks you to moderate CSC 311 Quiz 1: The OSI model.', `/a/${DEMO_SLUG}/assessments/9507`, now],
-      [A, 'demo-hod', 'moderation', 'Prof Bayo Ade asks you to moderate CSC 311 Quiz 1: The OSI model.', `/a/${DEMO_SLUG}/assessments/9507`, now],
-      [A, 'demo-lecturer', 'joiner', 'Two students joined CSC 301 by scanning in class. Confirm them as students, keep them pending, or remove them.', `/a/${DEMO_SLUG}/joiners`, now],
-    ]),
-    // Two students joined CSC 301 by scanning in class and wait for the lecturer's review.
-    `UPDATE registrations SET review = 'new', joined_at = ${lit(now)} WHERE account_id = ${lit(A)} AND course_id = 9203 AND person_id IN (SELECT person_id FROM registrations WHERE account_id = ${lit(A)} AND course_id = 9203 AND person_id <> 'demo-student-1' ORDER BY person_id DESC LIMIT 2)`,
   ];
 }
 
@@ -205,6 +195,56 @@ export function demoAttendanceSql(now = nowIso()) {
     `INSERT INTO meetings (id, account_id, course_id, code, opens_at, closes_at, created_by, created_at, mode) VALUES (9390, ${lit(A)}, 9204, '-', ${lit(iso)}, ${lit(iso)}, 'demo-lecturer', ${lit(now)}, 'manual')`,
     ...inserts('checkins', ['meeting_id', 'person_id', 'account_id', 'at', 'received_at', 'offline', 'method', 'marked_by'], present),
   ];
+}
+
+// Results across semesters (a past semester with released exam results, for CGPA and transcripts), course
+// registration rules, programmes with their own course types, moderation and the review of new students.
+// Seeded separately so older demo databases get it too. Marker: semester 9000.
+export function demoRecordsSql(now = nowIso()) {
+  const A = DEMO_ACCOUNT;
+  const courses = [[9211, A, 9000, 'CSC 202', 'Data Structures', 3, 200, 'demo-lecturer', 'C'], [9212, A, 9000, 'CSC 204', 'Discrete Mathematics', 2, 200, 'demo-lecturer-2', 'C'],
+    [9213, A, 9000, 'MTH 202', 'Linear Algebra', 3, 200, 'demo-hod', 'C'], [9214, A, 9000, 'CSC 206', 'Web Programming', 2, 200, 'demo-lecturer', 'E']];
+  const asm = courses.map(([id, , , code]) => [id + 300, A, id, 'exam', `${code} Examination`, 'Written examination.', 'offline', 100, 100, null, null, null, 0, 1, 1, 'demo-lecturer', now, 'approved', 'demo-hod', now]);
+  const regs = [], subs = [];
+  for (let i = 1; i <= 40; i++) {
+    const id = i === 1 ? PERSONAS.student.id : `demo-student-${i}`;
+    for (const [cid] of courses) {
+      if (cid === 9214 && i % 3 === 0) continue;
+      regs.push([cid, id, A]);
+      // Marks spread across the grades; every seventh student fails Discrete Mathematics (a carry-over).
+      const base = 38 + ((i * 13 + cid * 7) % 50);
+      const score = cid === 9212 && i % 7 === 0 ? 31 + (i % 8) : Math.min(95, base + (i === 1 ? 12 : 0));
+      subs.push([A, cid + 300, id, 'marked', score, 'demo-hod', now]);
+    }
+  }
+  const notes = [
+    [A, 'demo-lecturer', 'moderation', 'Prof Bayo Ade asks you to moderate CSC 311 Quiz 1: The OSI model.', `/a/${DEMO_SLUG}/assessments/9507`, now],
+    [A, 'demo-hod', 'moderation', 'Prof Bayo Ade asks you to moderate CSC 311 Quiz 1: The OSI model.', `/a/${DEMO_SLUG}/assessments/9507`, now],
+    [A, 'demo-lecturer', 'joiner', 'Two students joined CSC 301 by scanning in class. Confirm them as students, keep them pending, or remove them.', `/a/${DEMO_SLUG}/joiners`, now],
+  ];
+  return [
+    `INSERT INTO semesters (id, account_id, session_label, name, lectures_start, lectures_end, exams_start, exams_end, results_due, reg_opens, reg_closes, min_units, max_units, created_at) VALUES (9000, ${lit(A)}, '2025/2026', 'Second semester', ${lit(day(-250))}, ${lit(day(-160))}, ${lit(day(-150))}, ${lit(day(-140))}, ${lit(day(-110))}, ${lit(day(-260))}, ${lit(day(-236))}, 6, 24, ${lit(now)})`,
+    `UPDATE semesters SET reg_opens = ${lit(day(-28))}, reg_closes = ${lit(day(14))}, min_units = 9, max_units = 24 WHERE id = 9001 AND account_id = ${lit(A)}`,
+    ...inserts('courses', ['id', 'account_id', 'semester_id', 'code', 'title', 'units', 'level', 'lecturer_id', 'category'], courses),
+    ...inserts('registrations', ['course_id', 'person_id', 'account_id'], regs),
+    ...inserts('assessments', ['id', 'account_id', 'course_id', 'kind', 'title', 'instructions', 'mode', 'max_score', 'weight', 'opens_at', 'due_at', 'time_limit_min', 'shuffle', 'published', 'released', 'created_by', 'created_at', 'moderation', 'moderated_by', 'moderated_at'], asm),
+    ...inserts('submissions', ['account_id', 'assessment_id', 'person_id', 'status', 'score', 'marked_by', 'marked_at'], subs),
+    // Programmes: most students take Computer Science, every fifth Mathematics; two courses differ by programme.
+    `UPDATE students SET programme = 'B.Sc. Mathematics' WHERE account_id = ${lit(A)} AND CAST(substr(matric, -3) AS INTEGER) % 5 = 0`,
+    ...inserts('course_programmes', ['course_id', 'account_id', 'programme', 'category'], [[9205, A, 'B.Sc. Mathematics', 'C'], [9204, A, 'B.Sc. Mathematics', 'E']]),
+    // Released results were moderated; the CSC 311 quiz waits for moderation by another tutor on its team.
+    `UPDATE assessments SET moderation = 'approved', moderated_by = 'demo-hod', moderated_at = ${lit(now)} WHERE account_id = ${lit(A)} AND released = 1 AND moderation = 'none'`,
+    `UPDATE assessments SET moderation = 'requested', moderation_by = 'demo-lecturer-2' WHERE account_id = ${lit(A)} AND id = 9507`,
+    ...inserts('notifications', ['account_id', 'person_id', 'kind', 'body', 'link', 'created_at'], notes),
+    // Two students joined CSC 301 by scanning in class and wait for the lecturer's review.
+    `UPDATE registrations SET review = 'new', joined_at = ${lit(now)} WHERE account_id = ${lit(A)} AND course_id = 9203 AND person_id IN (SELECT person_id FROM registrations WHERE account_id = ${lit(A)} AND course_id = 9203 AND person_id <> 'demo-student-1' ORDER BY person_id DESC LIMIT 2)`,
+  ];
+}
+
+async function ensureDemoRecords(env) {
+  if (await env.DB.prepare('SELECT 1 FROM semesters WHERE id = 9000').first()) return;
+  try { await env.DB.batch(demoRecordsSql().map((sql) => env.DB.prepare(sql))); }
+  catch (e) { if (!(await env.DB.prepare('SELECT 1 FROM semesters WHERE id = 9000').first())) throw e; }
 }
 
 async function ensureDemoAttendance(env) {
@@ -269,6 +309,7 @@ export async function demoSignIn(ctx) {
   await ensureDemoExtras(env);
   await ensureCoordinator(env);
   await ensureDemoAttendance(env);
+  await ensureDemoRecords(env);
   let id;
   if (as === 'newstudent') {
     // A fresh demo person with no department yet, to try first-scan registration.

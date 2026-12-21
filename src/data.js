@@ -63,3 +63,37 @@ export function grade(total) {
   const [, letter, point] = GRADES.find(([min]) => total >= min);
   return { letter, point };
 }
+
+// ---------------------------------------------------------------- programmes
+
+// A course is C, E or O by default; a programme can differ (course_programmes). Programme names match
+// without regard to case or spacing.
+export const programmeKey = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+export const cleanProgramme = (s) => String(s || '').trim().replace(/\s+/g, ' ').slice(0, 80);
+
+export async function programmeTypes(env, accountId) {
+  const { results } = await env.DB.prepare('SELECT course_id, programme, category FROM course_programmes WHERE account_id = ?').bind(accountId).all();
+  const out = new Map();
+  for (const r of results) {
+    if (!out.has(r.course_id)) out.set(r.course_id, []);
+    out.get(r.course_id).push(r);
+  }
+  return out;
+}
+export function categoryFor(course, programme, types) {
+  const k = programmeKey(programme);
+  return (k && types.get(course.id)?.find((r) => programmeKey(r.programme) === k)?.category) || course.category;
+}
+
+// "B.Sc. Computer Science: C; B.Sc. Mathematics: E" (or one per line) -> [{ programme, category }], or an error.
+export function parseProgrammeTypes(text) {
+  const out = [];
+  for (const part of String(text || '').split(/[;\n]/).map((s) => s.trim()).filter(Boolean)) {
+    const m = /^(.+?)\s*[:=]\s*([CEO])$/i.exec(part);
+    if (!m) return { error: `“${part}” should look like “B.Sc. Mathematics: E”.` };
+    const programme = cleanProgramme(m[1]);
+    if (!out.some((x) => programmeKey(x.programme) === programmeKey(programme))) out.push({ programme, category: m[2].toUpperCase() });
+  }
+  return { list: out };
+}
+export const formatProgrammeTypes = (rows = []) => rows.map((r) => `${r.programme}: ${r.category}`).join('\n');

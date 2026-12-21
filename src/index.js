@@ -21,6 +21,8 @@ import { demoPage, demoSignIn } from './demo.js';
 import { MANIFEST, ICON, SERVICE_WORKER, APP_JS } from './static.js';
 import { accountSettings, joiners, privacyPage, savePlatformPrivacy, saveProfile } from './settings.js';
 import { notificationsPage } from './notify.js';
+import { transcript } from './transcript.js';
+import { importPage } from './import.js';
 
 const SECURITY_HEADERS = {
   'x-content-type-options': 'nosniff',
@@ -104,6 +106,8 @@ async function route(request, env) {
     if (rest === '/staff') return directory(actx);
     if (rest === '/assessments') return assessments(actx);
     if (rest === '/settings') return accountSettings(actx);
+    if (rest === '/transcript') return transcript(actx);
+    if (rest === '/import') return importPage(actx);
     if (rest === '/notifications') return notificationsPage(actx);
     if (rest === '/joiners') return joiners(actx);
     const as = /^\/assessments\/(\d+)(\/marks)?$/.exec(rest);

@@ -7,6 +7,7 @@ import { myCourseIds, currentSemester, grade, GRADES } from './data.js';
 import { KINDS } from './teaching.js';
 import { wantExport, exportBar, exportResponse } from './export.js';
 import { tzOf, tzShort, localStamp, localDate, localTime } from './tz.js';
+import { cgpaOf } from './transcript.js';
 
 const r1 = (n) => (n === null || n === undefined || Number.isNaN(n) ? null : Math.round(n * 10) / 10);
 
@@ -19,7 +20,7 @@ const PASS = 40;
 
 // Course totals per student: sum of (score / max) x weight over the assessments given, scaled to 100.
 // onlyReleased: what a student may see.
-async function courseTotals(env, accountId, { courseIds = null, personId = null, onlyReleased = false } = {}) {
+export async function courseTotals(env, accountId, { courseIds = null, personId = null, onlyReleased = false } = {}) {
   const { results } = await env.DB.prepare(`SELECT a.course_id, s.person_id, a.id AS aid, a.kind, a.weight, a.max_score, s.score
     FROM assessments a JOIN submissions s ON s.assessment_id = a.id
     WHERE a.account_id = ? AND s.score IS NOT NULL AND (? = 0 OR a.released = 1) AND (? IS NULL OR s.person_id = ?)`)
@@ -81,12 +82,14 @@ export async function reports(ctx) {
   const parts = [];
 
   if (access.student) {
-    const { results: mine } = await env.DB.prepare(`SELECT c.id, c.code, c.title, c.units FROM registrations r JOIN courses c ON c.id = r.course_id WHERE r.account_id = ? AND r.person_id = ? ORDER BY c.code`).bind(account.id, person.id).all();
+    // This semester's courses (GPA so far); earlier semesters are on the transcript, with the CGPA.
+    const { results: mine } = await env.DB.prepare(`SELECT c.id, c.code, c.title, c.units FROM registrations r JOIN courses c ON c.id = r.course_id WHERE r.account_id = ? AND r.person_id = ? AND (? IS NULL OR c.semester_id = ?) ORDER BY c.code`).bind(account.id, person.id, sem?.id ?? null, sem?.id ?? null).all();
+    const record = await cgpaOf(env, account.id, person.id);
     const { totals } = await courseTotals(env, account.id, { personId: person.id, onlyReleased: true });
     const att = await attendance(env, account.id, person.id);
     const { results: items } = await env.DB.prepare(`SELECT a.id, a.course_id, a.kind, a.title, a.max_score, a.weight, s.score, s.feedback FROM assessments a
       JOIN registrations r ON r.course_id = a.course_id AND r.person_id = ? LEFT JOIN submissions s ON s.assessment_id = a.id AND s.person_id = ?
-      WHERE a.account_id = ? AND a.released = 1 ORDER BY a.course_id, a.id`).bind(person.id, person.id, account.id).all();
+      WHERE a.account_id = ? AND a.released = 1 AND a.course_id IN (${mine.map(() => '?').join(',') || 'NULL'}) ORDER BY a.course_id, a.id`).bind(person.id, person.id, account.id, ...mine.map((c) => c.id)).all();
     let units = 0, points = 0;
     const rows = mine.map((c) => {
       const t = totals.get(c.id)?.get(person.id);
@@ -100,7 +103,7 @@ export async function reports(ctx) {
     if (fx && (!access.staff || url.searchParams.get('mine') === '1')) {
       const me = await env.DB.prepare('SELECT matric, level FROM students WHERE account_id = ? AND person_id = ?').bind(account.id, person.id).first();
       return exportResponse(fx, { filename: `${account.slug}-my-progress`, title: `${person.name}: progress report`,
-        subtitle: `${account.name}${me ? ` · ${me.matric} · ${me.level} level` : ''}${sem ? ` · ${sem.session_label} ${sem.name}` : ''} · GPA ${gpa === null ? '-' : gpa.toFixed(2)} · attendance ${attAll[1] ? `${pct(...attAll)}%` : '-'}`,
+        subtitle: `${account.name}${me ? ` · ${me.matric} · ${me.level} level` : ''}${sem ? ` · ${sem.session_label} ${sem.name}` : ''} · GPA this semester so far ${gpa === null ? '-' : gpa.toFixed(2)} · CGPA ${record.cgpa === null ? '-' : record.cgpa.toFixed(2)} · attendance ${attAll[1] ? `${pct(...attAll)}%` : '-'}`,
         sheets: [
           { name: 'Courses', columns: ['Code', 'Title', 'Units', 'Total so far %', 'Grade', 'Classes attended', 'Classes held', 'Attendance %'],
             rows: rows.map((r) => [r.c.code, r.c.title, r.c.units, r1(r.t?.total ?? null), r.t ? r.g.letter : '', r.came, r.held, pct(r.came, r.held)]) },
@@ -109,7 +112,8 @@ export async function reports(ctx) {
         ] });
     }
     parts.push(html`<h2>My progress${sem ? html` <span class="muted" style="font-size:14px">· ${sem.session_label} ${sem.name}</span>` : ''}</h2>
-      <div class="cards"><div class="card"><div class="k">GPA (released results)</div><div class="v">${gpa === null ? '–' : gpa.toFixed(2)}</div><div class="k">out of 5.00</div></div>
+      <div class="cards"><div class="card"><div class="k">GPA this semester (so far)</div><div class="v">${gpa === null ? '–' : gpa.toFixed(2)}</div><div class="k">released results, out of 5.00</div></div>
+        <a class="card" href="/a/${account.slug}/transcript${access.staff ? '?mine=1' : ''}"><div class="k">CGPA (all semesters)</div><div class="v">${record.cgpa === null ? '–' : record.cgpa.toFixed(2)}</div><div class="k">${record.standing} · see transcript &rarr;</div></a>
         <div class="card"><div class="k">Attendance</div><div class="v ${attAll[1] && pct(...attAll) < AT_RISK_ATTENDANCE ? 'bad' : ''}">${attAll[1] ? `${pct(...attAll)}%` : '–'}</div><div class="k">${attAll[0]} of ${attAll[1]} classes</div></div>
         <div class="card"><div class="k">Courses</div><div class="v">${mine.length}</div><div class="k">${units} units graded</div></div></div>
       ${rows.length ? html`<table><tr><th>Course</th><th>Units</th><th>Total so far</th><th>Grade</th><th>Attendance</th></tr>${rows.map((r) => html`<tr><td>${r.c.code} · ${r.c.title}</td><td>${r.c.units}</td>

@@ -7,6 +7,7 @@ import { myCourseIds, studentRecord, audit } from './data.js';
 import { wantExport, exportBar, exportResponse } from './export.js';
 import { tzOf, tzShort, toLocalInput, fromLocalInput, localStamp, localDate, localTime } from './tz.js';
 import { notify, notifyMany, reachList } from './notify.js';
+import { rowsFromForm, mapColumns } from './sheets.js';
 
 const need = (ok, msg = 'You do not have access to this page.') => { if (!ok) throw new HttpError(403, msg); };
 const view = (ctx, title, active, body) => page({ title, person: ctx.person, account: ctx.account, access: ctx.access, active, body, flash: ctx.url.searchParams.get('msg') || '' });
@@ -558,7 +559,17 @@ export async function marks(ctx, id) {
         status = CASE WHEN excluded.score IS NULL THEN submissions.status ELSE 'marked' END`).bind(account.id, a.id, s.id, v === null ? 'submitted' : 'marked', v, feedback || null, person.id, now));
     };
     // Pasted from a spreadsheet: one "matric, mark" per line.
-    const paste = String(fd.get('paste') || '').trim();
+    let paste = String(fd.get('paste') || '').trim();
+    // An uploaded Excel or CSV file: the Matric and Mark columns become "matric, mark" lines.
+    const up = fd.get('file');
+    if (up && typeof up === 'object' && up.size) {
+      let rows;
+      try { rows = await rowsFromForm(fd); } catch (e) { return back(`Error: ${e.message}`); }
+      const { records, missing } = mapColumns(rows, { matric: ['matric number', 'matricno', 'reg no'], mark: ['score', 'marks', 'total', 'result'] }, ['matric', 'mark']);
+      if (missing.length) return back('Error: the file needs a headings row with Matric and Mark columns.');
+      paste = records.filter((r) => r.matric && r.mark !== '').map((r) => `${r.matric}\t${r.mark}`).join('\n');
+      if (!paste) return back('Error: no marks found in the file.');
+    }
     let unknown = [];
     try {
       if (paste) {
@@ -611,5 +622,6 @@ export async function marks(ctx, id) {
       <td><input class="mark" type="number" name="score_${s.id}" value="${s.score ?? ''}" min="0" max="${a.max_score}" step="0.5" aria-label="Mark for ${s.name}"></td>
       <td><input name="fb_${s.id}" value="${s.feedback || ''}" maxlength="1000" aria-label="Feedback for ${s.name}"></td></tr>`)}</table>
     ${list.length ? html`<p><button>Save marks</button></p>` : html`<p class="muted">No students registered.</p>`}</fieldset></form>
-    ${rights.teach ? html`<h2>Paste from a spreadsheet</h2><form method="post" class="box"><label>One student per line: matric number, mark<textarea name="paste" rows="5" placeholder="CSC/2024/001, 56&#10;CSC/2024/002, 61"></textarea></label><button>Save pasted marks</button></form>` : ''}`);
+    ${rights.teach ? html`<h2>Import marks</h2><form method="post" class="box" enctype="multipart/form-data"><label>Excel (.xlsx) or CSV file with Matric and Mark columns (the Excel download of this page works)<input type="file" name="file" accept=".xlsx,.csv"></label>
+      <label>Or paste, one student per line: matric number, mark<textarea name="paste" rows="5" placeholder="CSC/2024/001, 56&#10;CSC/2024/002, 61"></textarea></label><button>Save marks</button></form>` : ''}`);
 }

@@ -279,7 +279,10 @@ function accountNav(account, access, active) {
   const base = `/a/${account.slug}`;
   const items = [['', 'Dashboard'], ['/calendar', 'Calendar'], ['/timetable', 'Timetable'], ['/courses', 'Courses'], ['/assessments', 'Assessments']];
   if (access?.student) items.push(['/attendance', 'Attendance']);
-  items.push(['/reports', access?.staff ? 'Reports' : 'My progress'], ['/staff', 'Staff']);
+  items.push(['/reports', access?.staff ? 'Reports' : 'My progress']);
+  if (access?.student || access?.manage || access?.oversight || access?.levels?.length) items.push(['/transcript', access?.student && !access?.staff ? 'Transcript' : 'Transcripts']);
+  items.push(['/staff', 'Staff']);
+  if (access?.manage) items.push(['/import', 'Import']);
   if (access?.setsDates) items.push(['/semester', 'Semester dates']);
   if (access?.manage || access?.lecturer) items.push(['/people', access?.manage ? 'People' : 'Join requests']);
   if (access?.staff) items.push(['/joiners', 'New in class']);

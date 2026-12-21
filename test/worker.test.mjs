@@ -210,7 +210,7 @@ test('every demo page stays within the free plan limit of 50 database queries', 
   for (const who of ['hod', 'admin', 'lecturer', 'student']) await demoLogin(who);
   const pages = [['hod', '/a/demo-computer-science'], ['hod', '/a/demo-computer-science/people'], ['admin', '/a/demo-computer-science/timetable'], ['admin', '/a/demo-computer-science/courses'],
     ['lecturer', '/a/demo-computer-science'], ['lecturer', '/a/demo-computer-science/courses/9203'], ['student', '/a/demo-computer-science'], ['student', '/a/demo-computer-science/calendar'], ['student', '/me'],
-    ['hod', '/a/demo-computer-science/settings'], ['lecturer', '/a/demo-computer-science/joiners'], ['lecturer', '/a/demo-computer-science/notifications'], ['hod', '/a/demo-computer-science/assessments/9507'], ['hod', '/me']];
+    ['hod', '/a/demo-computer-science/settings'], ['lecturer', '/a/demo-computer-science/joiners'], ['lecturer', '/a/demo-computer-science/notifications'], ['hod', '/a/demo-computer-science/assessments/9507'], ['hod', '/me'], ['student', '/a/demo-computer-science/transcript'], ['hod', '/a/demo-computer-science/transcript'], ['hod', '/a/demo-computer-science/transcript?student=demo-student-7'], ['hod', '/a/demo-computer-science/import'], ['student', '/a/demo-computer-science/courses'], ['hod', '/a/demo-computer-science/semester'], ['hod', '/a/demo-computer-science/courses/9205']];
   for (const [who, path] of pages) {
     env.DB.queries = 0;
     const r = await req(path, { as: who });
