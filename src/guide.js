@@ -10,7 +10,7 @@ import { DEMO_SLUG } from './demo.js';
 // [task, how]. Keep each step to what the site really does.
 export const GUIDE = {
   student: { label: 'Students', steps: [
-    ['Sign in and join', 'Sign in with Google. Open Join, choose Student, type the join code from your department, your matric number and your level (for example 400 or 700). A lecturer or the department approves you.'],
+    ['Sign in and join', 'Sign in with Google. Open Join, choose Student, type the join code from your department, your student ID (matric number) and your level (for example 400 or 700). A lecturer or the department approves you.'],
     ['Find your dashboard', 'After approval, your department appears under My page. Its dashboard shows today’s classes, events, attendance, assessments due and released results as tiles.'],
     ['Register courses', 'Open Courses. Each course shows its type: C (compulsory), E (elective) or O (optional). Register or deregister E and O courses; compulsory courses cannot be dropped.'],
     ['Check in to a class', 'Scan the moving QR code on the lecture screen with your phone camera, or type the 6-character code at /checkin. With no data, press Check in anyway: the phone sends it when you are back online the same day.'],
@@ -27,7 +27,7 @@ export const GUIDE = {
     ['Correct a register', 'Open any class register to tick or untick students, or mark everyone present. Every change is recorded with your name.'],
     ['Share materials', 'Add links, Google Drive files and embedded videos, slides or forms to the course page.'],
     ['Set assessments', 'Assessments > New: choose quiz, CA, assignment or exam. Add questions (multiple choice, checkboxes, short answer, number, scale, paragraph) with answers for automatic marking, then publish.'],
-    ['Mark and release', 'Open Marks to enter or paste marks (matric, mark per line) and feedback. Release results when ready: students then see them.'],
+    ['Mark and release', 'Open Marks to enter or paste marks (student ID, mark per line) and feedback. Release results when ready: students then see them.'],
     ['Analyse and export', 'Reports has Overview, Students, Attendance and Assessments tabs with filters. Every tab, mark sheet, register and class list downloads as Excel, PDF or CSV.'],
   ] },
   coordinator: { label: 'Coordinators and exam officers', steps: [
@@ -61,7 +61,7 @@ export const ROLE_NAMES = { student: 'Student', lecturer: 'Teacher', coordinator
 // where: [label, path] — a path starting with "a:" is inside a department account (the menu item named after it).
 export const HANDBOOK = [
   { id: 'welcome', title: 'Welcome to Erionka', ic: 'book', roles: ALL, fig: 'orbit',
-    intro: 'Erionka keeps a university, faculty or department in one place: semester dates, a calendar, courses, a timetable with clash checks, class check-in by QR code, course materials, assessments, results and reports. It runs in the browser on any phone or computer, and works on weak networks.',
+    intro: 'Erionka (from the Yorùbá ẹ̀rí òǹkà, “proof of figures”) keeps a university, college, faculty or department, in any country, in one place: semester dates, a calendar, courses, a timetable with clash checks, class check-in by QR code, course materials, assessments, results and reports. It runs in the browser on any phone or computer, and works on weak networks.',
     sections: [
       { h: 'How the platform is organised', p: 'Everything belongs to an account. An account is a university, a faculty or a department. People join an account with its join code and get a role in it. A role only ever applies inside that one account.' },
       { h: 'The roles', table: [['Role', 'What they do'],
@@ -105,11 +105,11 @@ export const HANDBOOK = [
     steps: [
       ['Get the join code', 'Ask your department. Administrators find it at the top of People.'],
       ['Open Join', 'Sign in, open Join with a code and choose who you are: Student, Teacher (lecturer), Head of Department or Administrator.'],
-      ['Type the code and your details', 'Students also give their matric number and level. Type the level as a number in hundreds, from 100 to 1000 (for example 400, or 700 for postgraduate).'],
+      ['Type the code and your details', 'Students also give their student ID (matric number) and level. The level is the year of study in hundreds, from 100 to 1000: 100 is the first year, 400 the fourth, and 700 or above is usually postgraduate.'],
       ['Send request', 'It appears on My page as waiting. Once approved, the department shows under My accounts.'],
     ],
     table: [['Who asks', 'Who approves'], ['Student', 'A lecturer, the HOD or an administrator'], ['Lecturer', 'The HOD or an administrator'], ['HOD or administrator', 'An administrator only']],
-    tips: ['Students can also join by scanning a class QR code: the first scan asks for matric number and level and adds them straight away (unless the student limit is reached).', 'Administrators can skip the request and add staff directly by email on People.'],
+    tips: ['Students can also join by scanning a class QR code: the first scan asks for a student ID and level and adds them straight away (unless the student limit is reached).', 'Administrators can skip the request and add staff directly by email on People.'],
     where: [['Join with a code', '/join'], ['Join requests', 'a:/people']], demo: ['admin', '/people'] },
 
   { id: 'dashboard', title: 'Your dashboard and getting around', ic: 'chart', roles: ALL, fig: 'tiles',
@@ -180,7 +180,7 @@ export const HANDBOOK = [
   { id: 'checkin', title: 'Checking in to a class (students)', ic: 'check', roles: ['student'], fig: 'phone',
     intro: 'Point your phone camera at the moving QR code on the lecture screen. That is all, after the first time.',
     steps: [
-      ['First scan', 'Sign in with your Gmail account. If you are new to the department, give your matric number and level once. This phone is now remembered.'],
+      ['First scan', 'Sign in with your Gmail account. If you are new to the department, give your student ID (matric number) and level once. This phone is now remembered.'],
       ['Every scan after', 'Just scan. You see a green tick with the course name.'],
       ['New phone?', 'You see “See your lecturer”. Show the screen; once they approve it on the projector, scan again.'],
       ['No camera?', 'Open the check-in page and type the 6-character code from the screen.'],
@@ -228,7 +228,7 @@ export const HANDBOOK = [
     steps: [
       ['Open Marks', 'From the assessment, open its mark sheet: each student, their work and their mark.'],
       ['Enter marks and feedback', 'Type a mark and feedback for each student, then Save marks.'],
-      ['Or paste from a spreadsheet', 'One student per line: matric number, mark. Save pasted marks.'],
+      ['Or paste from a spreadsheet', 'One student per line: student ID, mark. Save pasted marks.'],
       ['Release results', 'Students see their marks only after you release them.'],
     ],
     table: [['Grade', 'Total'], ['A', '70 and above'], ['B', '60–69'], ['C', '50–59'], ['D', '45–49'], ['E', '40–44'], ['F', 'below 40']],
@@ -268,7 +268,7 @@ export const HANDBOOK = [
       ['Approve or reject', 'Waiting for approval lists every request with the role asked for.'],
       ['Add staff directly', 'Add staff: their Google email, optional phone, and role: lecturer, level adviser (with a level), exam officer, course coordinator, HOD or account administrator.'],
       ['Remove roles', 'When someone leaves, press Remove next to their role.'],
-      ['Students', 'The list of students with matric number and level.'],
+      ['Students', 'The list of students with student ID and level.'],
       ['Staff directory', 'Staff lists every staff member; contact details are visible to staff only.'],
     ],
     tips: ['Approvals, role changes, register corrections and marks all record who made them.'],
@@ -310,8 +310,8 @@ export const HANDBOOK = [
     glossary: [
       ['Account', 'A university, faculty or department on Erionka, with its own records.'],
       ['Join code', 'The short code that lets people ask to join an account.'],
-      ['Matric number', 'A student’s registration number.'],
-      ['Level', 'Year of study in hundreds: 100 to 1000.'],
+      ['Student ID', 'A student’s registration number, called the matric number in many universities.'],
+      ['Level', 'Year of study in hundreds: 100 is the first year, up to 1000.'],
       ['C / E / O', 'Compulsory, elective and optional courses.'],
       ['Module leader', 'The lecturer in charge of a course.'],
       ['Moderator', 'Staff who see a course and comment, without teaching it.'],
@@ -397,7 +397,7 @@ function manual(url, role) {
     ...(c.warn || []).map((t) => ['!', 'Watch out', t]),
   ];
   // The PDF's built-in font has no arrows or "›": spell them plainly.
-  const plain = (v) => (typeof v === 'string' ? v.replace(/ › /g, ' > ').replace(/↑ ↓/g, 'up and down').replace(/[→↗]/g, '->').replace(/←/g, '<-') : v);
+  const plain = (v) => (typeof v === 'string' ? v.replace(/ \(from the Yorùbá ẹ̀rí òǹkà, “proof of figures”\)/g, ' (from the Yorùbá for “proof of figures”)').replace(/ › /g, ' > ').replace(/↑ ↓/g, 'up and down').replace(/[→↗]/g, '->').replace(/←/g, '<-') : v);
   const clean = (rows) => rows.map((r) => r.map(plain));
   const quick = all ? Object.keys(GUIDE) : [role];
   return exportResponse(url.searchParams.get('format'), {

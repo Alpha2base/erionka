@@ -69,6 +69,34 @@ form.inline{display:inline}
 @keyframes shine{to{background-position:200% center}}
 .hero .lead{font-size:clamp(16px,1.6vw,19px);color:var(--muted);max-width:52ch}
 .eyebrow{display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:650;color:var(--accent);background:var(--card);border:1px solid var(--line);border-radius:99px;padding:5px 12px;box-shadow:var(--shadow)}
+.nav-guide{margin-left:auto;font-size:14px;font-weight:650;text-decoration:none;color:var(--accent);padding:6px 11px;border-radius:10px;border:1px solid var(--line);background:var(--card);box-shadow:var(--shadow)}.nav-guide:hover{background:var(--solid)}.nav-guide+.theme-link{margin-left:0}
+.yo{font-weight:650;color:var(--accent);font-feature-settings:"kern"}
+.name-line{margin:-4px 0 18px;color:var(--muted);font-size:15px}
+.cta .btn svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.about{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:28px;align-items:center;margin:34px 0 10px;scroll-margin-top:80px}
+.about h2{font-size:clamp(26px,3.4vw,38px);line-height:1.08;letter-spacing:-.03em;margin:12px 0 14px}
+.about h2 em{font-style:normal;background:linear-gradient(135deg,var(--accent),var(--accent2));-webkit-background-clip:text;background-clip:text;color:transparent}
+.about p{color:var(--muted);max-width:62ch}
+.why{list-style:none;padding:0;margin:16px 0 0;display:grid;gap:10px}
+.why li{position:relative;padding-left:30px;color:var(--muted)}.why li b{color:var(--ink)}
+.why li::before{content:"✓";position:absolute;left:0;top:1px;width:21px;height:21px;border-radius:50%;display:grid;place-items:center;font-size:12px;color:#fff;background:linear-gradient(135deg,var(--accent),var(--accent2))}
+.name-card{position:relative;padding:26px 24px;border-radius:24px;background:radial-gradient(circle at 20% 0%,rgba(255,255,255,.25),transparent 55%),linear-gradient(145deg,var(--accent),var(--accent2));color:#fff;box-shadow:0 10px 0 var(--deep),0 34px 70px -24px var(--glow);
+  transform:perspective(900px) rotateX(var(--rx,0deg)) rotateY(var(--ry,-8deg));transition:transform .3s var(--ease)}
+.name-card small{font-size:12px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;opacity:.8}
+.name-card .yo.big{color:#fff;font-size:clamp(40px,5vw,56px);line-height:1.15;margin:8px 0 2px;letter-spacing:-.01em;text-shadow:0 4px 18px rgba(0,0,0,.2)}
+.about .name-card p{color:#fff}.name-card .gloss-line{margin:0 0 16px;opacity:.95}
+.name-card dl{margin:0;display:grid;gap:8px}
+.name-card dl div{display:flex;gap:12px;align-items:baseline;padding:10px 12px;border-radius:14px;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.25)}
+.name-card dt{font-size:22px;font-weight:700;min-width:62px}.name-card dd{margin:0;opacity:.95}
+.about .name-card .muted{color:rgba(255,255,255,.88);margin:14px 0 0}.name-card .muted .yo{color:#fff}
+.guide-band{display:grid!important;grid-template-columns:auto minmax(0,1fr) auto;gap:18px;align-items:center;margin:30px 0 6px;padding:20px 22px!important}
+.guide-band h2{margin:0 0 4px}.guide-band p{margin:0;color:var(--muted)}
+.gb-ico{width:56px;height:56px;border-radius:16px;display:grid;place-items:center;color:#fff;background:linear-gradient(135deg,var(--accent),var(--accent2));box-shadow:0 6px 0 var(--deep),0 16px 28px -10px var(--glow)}
+.gb-ico svg{width:28px;height:28px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.gb-roles{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:8px!important;font-size:14px;font-weight:600}
+.gb-cta{display:flex;flex-direction:column;gap:8px}
+@media (max-width:820px){.about{grid-template-columns:1fr}.guide-band{grid-template-columns:1fr}.gb-cta{flex-direction:row;flex-wrap:wrap}}
+
 .eyebrow::before{content:"";width:8px;height:8px;border-radius:50%;background:#22c55e;box-shadow:0 0 0 0 rgba(34,197,94,.6);animation:ping 2s infinite}@keyframes ping{70%{box-shadow:0 0 0 8px rgba(34,197,94,0)}100%{box-shadow:0 0 0 0 rgba(34,197,94,0)}}
 .cta{display:flex;gap:10px;flex-wrap:wrap;margin:22px 0 8px}
 .scene{position:relative;height:min(62vh,520px);perspective:1100px;cursor:grab;touch-action:pan-y;user-select:none}.scene:active{cursor:grabbing}
@@ -259,7 +287,7 @@ export function page({ title, person, account, access, active = '', body, flash 
 <style>${raw(CSS)}
 ${raw(PALETTE_CSS)}</style>${head}</head><body>
 <header><a class="brand" href="/"><i>E</i>Erionka</a>${account ? html`<span>${account.name}${account.institution ? html` <span class="muted">· ${account.institution}</span>` : ''}${account.verified ? '' : html` <span class="tag">unverified</span>`}${account.demo ? html` <span class="tag">demo</span>` : ''}</span>` : ''}
-<a class="theme-link" href="/theme" title="Colour theme" aria-label="Colour theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.6-.8 1.6-1.6 0-1-.9-1.4-.9-2.3 0-.9.7-1.6 1.6-1.6H17a4 4 0 0 0 4-4C21 6.6 17 3 12 3z"/><circle cx="7.5" cy="11" r="1.2"/><circle cx="10" cy="7" r="1.2"/><circle cx="15" cy="7.5" r="1.2"/></svg></a><span class="who">${person ? html`${person.name} · <a href="/me">My page</a> · <form class="inline" method="post" action="/logout"><button class="quiet" style="padding:2px 8px">Sign out</button></form>` : html`<a href="/login">Sign in</a>`}</span></header>
+<a class="nav-guide" href="/guide" title="How to use Erionka">Guide</a><a class="theme-link" href="/theme" title="Colour theme" aria-label="Colour theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.6-.8 1.6-1.6 0-1-.9-1.4-.9-2.3 0-.9.7-1.6 1.6-1.6H17a4 4 0 0 0 4-4C21 6.6 17 3 12 3z"/><circle cx="7.5" cy="11" r="1.2"/><circle cx="10" cy="7" r="1.2"/><circle cx="15" cy="7.5" r="1.2"/></svg></a><span class="who">${person ? html`${person.name} · <a href="/me">My page</a> · <form class="inline" method="post" action="/logout"><button class="quiet" style="padding:2px 8px">Sign out</button></form>` : html`<a href="/login">Sign in</a>`}</span></header>
 <div class="wrap">${nav}<main>${pagenav(account, person, active, title)}${flash ? html`<div class="note ${flash.startsWith('Error') ? 'err' : 'ok'}">${flash}</div>` : ''}${body}</main></div>
 <datalist id="level-hints">${LEVEL_HINTS.map((l) => html`<option value="${l}">`)}</datalist>
 <script src="/app.js" defer></script>${scripts}</body></html>`.toString(), { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });

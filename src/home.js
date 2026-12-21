@@ -7,6 +7,7 @@ import { ROLE_LABELS } from './roles.js';
 import { googleConfigured, isOwner } from './auth.js';
 import { audit, slotsFor, currentSemester } from './data.js';
 import { icon } from './dashboard.js';
+import { HANDBOOK, GUIDE } from './guide.js';
 import { profileForm } from './settings.js';
 
 const flash = (url) => url.searchParams.get('msg') || '';
@@ -27,11 +28,12 @@ export function landing(ctx) {
   ];
   return page({ title: 'Welcome', person, body: html`<section class="hero">
     <div>
-      <span class="eyebrow">Open source · built for Nigerian universities</span>
+      <span class="eyebrow">Open source · for universities everywhere</span>
       <h1>Your department, <em>in one place.</em></h1>
-      <p class="lead">Erionka is an open-source academic platform for universities, faculties and departments: semester dates, calendars, courses, timetables with clash checks, and class check-in that works on weak networks.</p>
+      <p class="lead">Erionka is a free, open-source academic platform for universities, colleges, faculties and departments anywhere in the world: semester dates, calendars, courses, timetables with clash checks, class check-in that works on weak networks, assessments, results and reports.</p>
+      <p class="name-line">Named from the Yorùbá <span lang="yo" class="yo">ẹ̀rí òǹkà</span>, “proof of figures”. <a href="#about">Why the name?</a></p>
       <div class="cta">${person ? html`<a class="btn" href="/me">Go to my page</a>` : html`<a class="btn" href="/login">Sign in with Google</a>`}
-        <a class="btn quiet" href="/new">Open an account</a> <a class="btn quiet" href="/join">Join with a code</a></div>
+        <a class="btn quiet" href="/new">Open an account</a> <a class="btn quiet" href="/join">Join with a code</a> <a class="btn quiet" href="/guide">${icon('book')} How to use it</a></div>
       ${env.DEMO_MODE === '1' ? html`<div class="note"><strong>Pilot demo:</strong> <a href="/demo">try the sample Computer Science department</a> as an HOD, administrator, lecturer or student. Demo data only.</div>` : ''}
     </div>
     <div class="scene" id="scene" aria-hidden="true"><div class="world" id="world">
@@ -40,6 +42,36 @@ export function landing(ctx) {
       <div class="core"></div>
       ${panels.map(([t, ico, c, d, w], i) => html`<div class="panel" data-a="${i * 90}" style="--c:${c};--w:${w};--d:${-i * 1.2}s"><b><span>${ico}</span>${t}</b><small>${d}</small><div class="bar"><i></i></div></div>`)}
     </div><p class="scene-hint">Drag to turn</p></div>
+  </section>
+  <section class="about reveal" id="about">
+    <div class="about-text">
+      <span class="eyebrow">About Erionka</span>
+      <h2>Every figure in the academic year, <em>with proof.</em></h2>
+      <p>Erionka (<span lang="yo" class="yo">ẹ̀ríòǹkà</span>) is an academic platform that any university, college, faculty or department, in any country, can open for itself in minutes. It keeps the records a teaching year runs on: semester dates, courses and who is registered, the timetable, who came to each class, assessments, marks and released results.</p>
+      <p>Every one of those figures carries its evidence. A check-in records the phone and the minute; a corrected register, an approval or a changed mark records who made it and when. Reports and downloads are built from the same records, so the numbers a department shows can always be traced back.</p>
+      <ul class="why">
+        <li><b>Proof, not paperwork.</b> Attendance, approvals and marks are recorded once, with who and when, and exported to Excel, PDF or CSV.</li>
+        <li><b>Made for real classrooms.</b> It runs in any browser on any phone, keeps check-ins when there is no signal, and handles halls of hundreds.</li>
+        <li><b>Open and yours.</b> Free for up to 50 students, open source under the AGPL, and files stay in your institution’s own Google Drive.</li>
+      </ul>
+    </div>
+    <aside class="name-card" data-tilt aria-labelledby="name-h">
+      <small>The name</small>
+      <p class="yo big" lang="yo" id="name-h">ẹ̀rí òǹkà</p>
+      <p class="gloss-line">Yorùbá: “proof of figures”, or “evidence of numeration”</p>
+      <dl>
+        <div><dt lang="yo">Ẹ̀rí</dt><dd>evidence, proof, witness</dd></div>
+        <div><dt lang="yo">Òǹkà</dt><dd>numeration, counting, figures, arithmetic</dd></div>
+      </dl>
+      <p class="muted small">Said together as one word, <span lang="yo" class="yo">ẹ̀ríòǹkà</span>, and written without tone marks as Erionka.</p>
+    </aside>
+  </section>
+  <section class="guide-band card reveal" data-tilt>
+    <span class="gb-ico">${icon('book')}</span>
+    <div class="gb-text"><h2>New here? Start with the handbook</h2>
+      <p>${HANDBOOK.length} illustrated chapters for students, lecturers, coordinators and heads of department, with a 3D chapter wheel, search, a quick start for each role and a PDF manual.</p>
+      <p class="gb-roles">${Object.entries(GUIDE).map(([k, g]) => html`<a href="/guide?role=${k}#path">${g.label} &rarr;</a>`)}</p></div>
+    <div class="gb-cta"><a class="btn" href="/guide">Open the handbook</a><a class="btn quiet ex-pdf" href="/guide?all=1&amp;format=pdf">PDF manual</a></div>
   </section>
   <section class="entrance reveal"><h2>Come in as</h2>
     <p class="muted">Choose who you are. You sign in with Google, enter your department's join code, and someone in the department approves you.</p>
@@ -158,7 +190,7 @@ export async function join(ctx) {
     if (role === 'student') {
       matric = String(f.matric || '').toUpperCase().trim().slice(0, 30);
       level = parseLevel(f.level);
-      if (!matric) return redirect('/join?as=student&msg=' + encodeURIComponent('Error: enter your matric number.'));
+      if (!matric) return redirect('/join?as=student&msg=' + encodeURIComponent('Error: enter your student ID or matric number.'));
       if (!level) return redirect('/join?as=student&msg=' + encodeURIComponent(LEVEL_ERROR));
     }
     await env.DB.prepare(`INSERT INTO join_requests (account_id, person_id, role, matric, level, status, created_at) VALUES (?, ?, ?, ?, ?, 'pending', ?)
@@ -172,7 +204,7 @@ export async function join(ctx) {
     <form class="box join-form" method="post">
       <fieldset class="rolepick"><legend>I am joining as</legend>${Object.entries(JOIN_ROLES).map(([k, r]) => html`<label class="tick"><input type="radio" name="role" value="${k}" ${k === as ? raw('checked') : ''}><span><b>${r.label}</b><small>${r.what}</small></span></label>`)}</fieldset>
       <label>Join code (from your department)<input name="code" required autocapitalize="characters" autocomplete="off"></label>
-      <div class="row student-only"><label>Matric number (students)<input name="matric"></label><label>Level (students; type it, e.g. 400 or 700)${levelInput('level', '', { required: false })}</label></div>
+      <div class="row student-only"><label>Student ID or matric number (students)<input name="matric"></label><label>Level (students; type it, e.g. 400 or 700)${levelInput('level', '', { required: false })}</label></div>
       <button>Send request</button></form>` });
 }
 
