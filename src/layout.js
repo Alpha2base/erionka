@@ -206,6 +206,8 @@ fieldset.rolepick{border:0;padding:0;margin:0;display:grid;grid-template-columns
 .coin3d{flex:none;width:46px;height:46px;border-radius:50%;display:grid;place-items:center;color:#fff;font-size:18px;background:radial-gradient(circle at 32% 28%,rgba(255,255,255,.55),transparent 40%),linear-gradient(135deg,var(--accent),var(--accent2));box-shadow:0 5px 0 var(--deep),0 14px 22px -8px var(--glow);transform:translateZ(30px) rotateY(-14deg);transition:transform .6s var(--ease)}
 .step:hover .coin3d{transform:translateZ(40px) rotateY(340deg)}
 @media (prefers-reduced-motion:reduce){.step{animation:none}.coin3d{transition:none}}
+@media (max-width:720px){table{display:block;overflow-x:auto;max-width:100%;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}.seg{max-width:100%;overflow-x:auto;scrollbar-width:none}.seg a{white-space:nowrap}
+.filter-bar,.row{flex-wrap:wrap}.cal-bar{flex-wrap:wrap}pre,.bigcode{max-width:100%;overflow-x:auto}}
 @media (max-width:520px){.tiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.tile{min-height:110px;padding:12px}.tile .tv{font-size:22px}}
 .tiles.demo-tiles{grid-template-columns:repeat(auto-fill,minmax(300px,1fr))}.demo-tiles .tile{min-height:170px}.demo-tiles .tl{font-size:15px;color:var(--ink)}.demo-tiles small{flex:1;margin:4px 0 12px}.demo-tiles button{align-self:flex-start;font-size:14px;padding:8px 14px}
 @media (max-width:520px){.tiles.demo-tiles,.tiles.enter-tiles{grid-template-columns:1fr}.demo-tiles .tile{min-height:0}}
