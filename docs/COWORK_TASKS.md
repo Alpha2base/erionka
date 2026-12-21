@@ -6,7 +6,7 @@ These jobs need the owner's own accounts, documents or contacts rather than code
 1. In Cloudflare, create an API token from the "Edit Cloudflare Workers" template, then add D1 edit permission.
 2. Copy the Account ID from the Workers overview page.
 3. In GitHub, open Alpha2base/erionka, then Settings → Secrets and variables → Actions. Add `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
-4. Re-run the latest "Deploy" workflow and note the `*.workers.dev` address it prints.
+4. Re-run the latest "Test and deploy" workflow and note the `*.workers.dev` address it prints.
 
 ## 2. Google sign-in (Gmail)
 1. In Google Cloud Console, create a project called "Erionka", then set up the OAuth consent screen: External, app name, support email, scopes `openid email profile`.

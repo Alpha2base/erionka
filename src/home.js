@@ -10,13 +10,43 @@ const flash = (url) => url.searchParams.get('msg') || '';
 
 export function landing(ctx) {
   const { env, person } = ctx;
-  return page({ title: 'Welcome', person, body: html`<h1>Erionka</h1>
-    <p>An open-source academic platform for universities, faculties and departments: semester dates, calendars, courses, timetables with clash checks, and class check-in that works on weak networks.</p>
-    <p>Any university, faculty or department can open its own account. Small accounts (up to 50 students) are free.</p>
-    <p>${person ? html`<a class="btn" href="/me">Go to my page</a>` : html`<a class="btn" href="/login">Sign in with Google</a>`}
-      <a class="btn quiet" href="/new">Open an account</a> <a class="btn quiet" href="/join">Join with a code</a></p>
-    ${env.DEMO_MODE === '1' ? html`<div class="note"><strong>Pilot demo:</strong> <a href="/demo">try the sample Computer Science department</a> as an HOD, administrator, lecturer or student. Demo data only.</div>` : ''}
-    <p class="muted">Source code: <a href="https://github.com/Alpha2base/erionka">github.com/Alpha2base/erionka</a> (AGPL-3.0). <a href="/privacy">Privacy</a></p>` });
+  const panels = [
+    ['Calendar', '📅', '#3b5bfd', 'Semester dates, exams and breaks for every level', '72%'],
+    ['Timetable', '🕑', '#8b5cf6', 'Clash checks for venues, lecturers and levels', '88%'],
+    ['Courses', '📚', '#ec4899', 'Registrations, lecturers and course pages', '64%'],
+    ['Check-in', '✅', '#10b981', 'Rotating QR codes that work on weak networks', '95%'],
+  ];
+  const features = [
+    ['🏛️', '#3b5bfd', 'One account per unit', 'A university, faculty or department opens its own account. Up to 50 students is free.'],
+    ['🧭', '#8b5cf6', 'Roles that fit', 'Deans, HODs, administrators, exam officers, level advisers, lecturers and students each see what they need.'],
+    ['⚡', '#f59e0b', 'Clash checks', 'The timetable refuses double-booked venues, lecturers and levels before they reach students.'],
+    ['📶', '#10b981', 'Weak-network ready', 'Check-ins are kept on the phone with no signal and sent when the connection returns.'],
+  ];
+  return page({ title: 'Welcome', person, body: html`<section class="hero">
+    <div>
+      <span class="eyebrow">Open source · built for Nigerian universities</span>
+      <h1>Your department, <em>in one place.</em></h1>
+      <p class="lead">Erionka is an open-source academic platform for universities, faculties and departments: semester dates, calendars, courses, timetables with clash checks, and class check-in that works on weak networks.</p>
+      <div class="cta">${person ? html`<a class="btn" href="/me">Go to my page</a>` : html`<a class="btn" href="/login">Sign in with Google</a>`}
+        <a class="btn quiet" href="/new">Open an account</a> <a class="btn quiet" href="/join">Join with a code</a></div>
+      ${env.DEMO_MODE === '1' ? html`<div class="note"><strong>Pilot demo:</strong> <a href="/demo">try the sample Computer Science department</a> as an HOD, administrator, lecturer or student. Demo data only.</div>` : ''}
+    </div>
+    <div class="scene" id="scene" aria-hidden="true"><div class="world" id="world">
+      <div class="orbit"><span class="moon"></span></div><div class="orbit o2"><span class="moon"></span></div>
+    </div><div class="bills" id="bills">
+      <div class="core"></div>
+      ${panels.map(([t, ico, c, d, w], i) => html`<div class="panel" data-a="${i * 90}" style="--c:${c};--w:${w};--d:${-i * 1.2}s"><b><span>${ico}</span>${t}</b><small>${d}</small><div class="bar"><i></i></div></div>`)}
+    </div><p class="scene-hint">Drag to turn</p></div>
+  </section>
+  <div class="stats">
+    <div class="card" data-tilt><div class="k">Free for up to</div><div class="v" data-count="50">50</div><div class="k">students per account</div></div>
+    <div class="card" data-tilt><div class="k">Check-in code changes every</div><div class="v" data-count="10">10</div><div class="k">seconds</div></div>
+    <div class="card" data-tilt><div class="k">Roles supported</div><div class="v" data-count="7">7</div><div class="k">dean to student</div></div>
+  </div>
+  <h2 class="reveal">What it does</h2>
+  <div class="features">${features.map(([ico, c, t, d]) => html`<div class="card feature reveal" data-tilt style="--c:${c}"><div class="ico">${ico}</div><h3>${t}</h3><p>${d}</p></div>`)}</div>
+  <p class="muted foot"><span>Any university, faculty or department can open its own account. Small accounts (up to 50 students) are free.</span>
+    <span>Source code: <a href="https://github.com/Alpha2base/erionka">github.com/Alpha2base/erionka</a> (AGPL-3.0). <a href="/privacy">Privacy</a></span></p>` });
 }
 
 export function login(ctx) {
