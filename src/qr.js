@@ -11,7 +11,7 @@
 // automatically. A different phone is held as "pending" until the lecturer approves it ("see the
 // lecturer"). One phone cannot check in two students for the same class.
 
-import { html, raw, nowIso, randomId, shortCode, form, json, redirect, HttpError } from './util.js';
+import { html, raw, nowIso, randomId, shortCode, form, json, redirect, HttpError, parseLevel, levelInput } from './util.js';
 import { page } from './layout.js';
 import {
   hmacHex, signValue, readValue, getCookie, deviceOf, newDevice, deviceCookie, googleConfigured,
@@ -22,7 +22,6 @@ import { PERSONAS } from './demo.js';
 export const WINDOW_MS = 10_000;
 const PENDING = 'erionka_pending';
 const PENDING_MS = 10 * 60e3;
-const LEVELS = [100, 200, 300, 400, 500, 600];
 
 export const windowOf = (ms) => Math.floor(ms / WINDOW_MS);
 export const qrSig = async (secret, mid, w) => (await hmacHex(secret, `${mid}.${w}`)).slice(0, 16);
@@ -224,8 +223,8 @@ export async function done(ctx) {
     if (request.method !== 'POST') return registerPage(ctx, person, m);
     const f = await form(request);
     const matric = String(f.matric || '').toUpperCase().trim().slice(0, 30);
-    const level = Number(f.level);
-    if (!matric || !LEVELS.includes(level)) return registerPage(ctx, person, m, 'Enter your matric number and choose your level.');
+    const level = parseLevel(f.level);
+    if (!matric || !level) return registerPage(ctx, person, m, 'Enter your matric number and type your level in hundreds (100 to 1000).');
     const taken = await env.DB.prepare('SELECT person_id FROM students WHERE account_id = ? AND matric = ?').bind(m.account_id, matric).first();
     if (taken && taken.person_id !== person.id) return registerPage(ctx, person, m, 'That matric number is already registered to another student. See your lecturer.');
     if ((await studentCount(env, m.account_id)) >= m.student_cap) {
@@ -268,7 +267,7 @@ function registerPage(ctx, person, m, error) {
     <p class="muted">This is your first check-in with ${m.account_name}. Tell us who you are once; this phone will remember you.</p>
     <form method="post" action="/q/done" class="box">
       <label>Matric number<input name="matric" required autocapitalize="characters" autocomplete="off"></label>
-      <label>Level<select name="level">${LEVELS.map((l) => html`<option>${l}</option>`)}</select></label>
+      <label>Level (type it, e.g. 400 or 700)${levelInput()}</label>
       <button class="big">Register and check in to ${m.course_code}</button>
     </form></section>` });
 }
