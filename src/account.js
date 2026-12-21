@@ -2,7 +2,7 @@
 // The calendar is in calendar.js; assessments and materials in teaching.js; reports in reports.js.
 
 import { openQr } from './qr.js';
-import { html, form, redirect, nowIso, isIsoDate, fmtDate, parseTime, fmtTime, DAYS, shortCode, HttpError, randomId } from './util.js';
+import { html, form, redirect, nowIso, isIsoDate, fmtDate, parseTime, fmtTime, DAYS, shortCode, HttpError, randomId, parseLevel, levelInput, LEVEL_ERROR } from './util.js';
 import { page } from './layout.js';
 import { ROLE_LABELS } from './roles.js';
 import { currentSemester, studentCount, slotsFor, studentRecord, audit, courseTeam, myCourseIds } from './data.js';
@@ -147,8 +147,8 @@ export async function courses(ctx) {
     if (!sem) return back(ctx, '/courses', 'Error: set the semester dates first.');
     const code = String(f.code || '').toUpperCase().replace(/\s+/g, ' ').slice(0, 12);
     if (!/^[A-Z]{2,4} ?\d{3}[A-Z]?$/.test(code)) return back(ctx, '/courses', 'Error: course code should look like CSC 301.');
-    const level = Number(f.level);
-    if (![100, 200, 300, 400, 500, 600].includes(level)) return back(ctx, '/courses', 'Error: choose a level.');
+    const level = parseLevel(f.level);
+    if (!level) return back(ctx, '/courses', LEVEL_ERROR);
     const staff = await staffOf(env, account.id);
     let leader = null;
     if (f.lecturer_id) {
@@ -205,7 +205,7 @@ export async function courses(ctx) {
       ${access.student ? html`<td>${mine.has(c.id) ? (c.category === 'C' ? html`<span class="tag ok-tag" title="Compulsory courses cannot be dropped">Registered</span>` : html`<form class="inline" method="post"><input type="hidden" name="course_id" value="${c.id}"><button class="quiet small" name="action" value="drop">Deregister</button></form>`) : canReg(c) ? html`<form class="inline" method="post"><input type="hidden" name="course_id" value="${c.id}"><button class="small" name="action" value="register">Register</button></form>` : ''}</td>` : ''}</tr>`)}</table>
     <p class="muted small">C: compulsory (cannot be dropped) · E: elective (choose from a list) · O: optional.</p>` : html`<p class="muted">${list.length ? 'No courses match these filters.' : 'No courses yet.'}</p>`}
     ${access.manage ? html`<h2>Add a course</h2><form class="box wide" method="post"><input type="hidden" name="action" value="add">
-      <div class="row"><label>Code<input name="code" placeholder="CSC 301" required></label><label>Units<input type="number" name="units" value="3" min="1" max="12"></label><label>Level<select name="level">${[100, 200, 300, 400, 500].map((l) => html`<option>${l}</option>`)}</select></label></div>
+      <div class="row"><label>Code<input name="code" placeholder="CSC 301" required></label><label>Units<input type="number" name="units" value="3" min="1" max="12"></label><label>Level (type it)${levelInput()}</label></div>
       <label>Title<input name="title" required maxlength="120"></label>
       <label>Type<select name="category">${Object.entries(CATEGORIES).map(([k, l]) => html`<option value="${k}">${k} · ${l}</option>`)}</select></label>
       <label>Module leader<select name="lecturer_id"><option value="">Assign later</option>${staff.map((l) => html`<option value="${l.id}">${l.name}</option>`)}</select></label>
@@ -340,7 +340,7 @@ export async function timetable(ctx) {
   const byDay = [1, 2, 3, 4, 5, 6, 7].map((d) => [d, shown.filter((s) => s.day === d)]).filter(([, s]) => s.length);
   return view(ctx, 'Timetable', '/timetable', html`<h1>Timetable${sem ? html` <span class="muted" style="font-size:15px">· ${sem.name}</span>` : ''}</h1>
     ${clashes.length ? html`<div class="note err"><strong>${clashes.length} clash${clashes.length === 1 ? '' : 'es'} found:</strong> ${clashes.map((c) => html`<div>${DAYS[c.a.day]} ${fmtTime(Math.max(c.a.start_min, c.b.start_min))}: ${describeClash(c)}</div>`)}</div>` : html`<p class="good">No clashes.</p>`}
-    <p>Level: <a href="?">all</a> ${[100, 200, 300, 400, 500].map((l) => html` · <a href="?level=${l}" ${level === l ? 'style="font-weight:700"' : ''}>${l}</a>`)} · <a href="/a/${account.slug}/calendar?view=week">See it as a week on the calendar</a></p>
+    <p>Level: <a href="?">all</a> ${[...new Set(all.map((s) => s.level))].sort((a, b) => a - b).map((l) => html` · <a href="?level=${l}" ${level === l ? 'style="font-weight:700"' : ''}>${l}</a>`)} · <a href="/a/${account.slug}/calendar?view=week">See it as a week on the calendar</a></p>
     ${byDay.length ? byDay.map(([d, s]) => html`<h2>${DAYS[d]}</h2><table><tr><th>Time</th><th>Course</th><th>Level</th><th>Venue</th><th>Seats</th><th>Lecturer</th>${access.manage ? html`<th></th>` : ''}</tr>
       ${s.map((x) => html`<tr><td>${fmtTime(x.start_min)}–${fmtTime(x.end_min)}${x.on_date ? html`<br><span class="tag">${fmtDate(x.on_date)} only</span>` : ''}</td><td>${x.code} · ${x.title}</td><td>${x.level}</td><td>${x.venue}</td>
       <td class="${x.seats && x.capacity && x.seats > x.capacity ? 'bad' : ''}">${x.seats ? `${x.seats} needed` : ''}${x.capacity ? html`<span class="muted small">${x.seats ? ' · ' : ''}${x.capacity} in room</span>` : ''}</td><td>${x.lecturer || ''}</td>
@@ -360,16 +360,21 @@ export async function timetable(ctx) {
 
 // ---------------------------------------------------------------- people and join requests
 
+// Who may approve a join request for a given role.
+export const canApprove = (access, role) => role === 'student' ? access.manage || access.lecturer
+  : role === 'lecturer' ? access.manage : access.owner || access.has('admin');
+
 export async function people(ctx) {
   const { env, account, access, request, person } = ctx;
-  need(access.manage);
+  need(access.manage || access.lecturer, 'Only lecturers, HODs and administrators handle join requests.');
   if (request.method === 'POST') {
     const f = await form(request);
     if (f.action === 'approve' || f.action === 'reject') {
       const jr = await env.DB.prepare("SELECT * FROM join_requests WHERE id = ? AND account_id = ? AND status = 'pending'").bind(Number(f.request_id), account.id).first();
       if (!jr) return back(ctx, '/people', 'Error: that request was already handled.');
+      if (!canApprove(access, jr.role)) return back(ctx, '/people', jr.role === 'lecturer' ? 'Error: the HOD or an administrator approves new lecturers.' : 'Error: only an administrator approves a new HOD or administrator.');
       if (f.action === 'reject') {
-        await env.DB.prepare("UPDATE join_requests SET status = 'rejected' WHERE id = ?").bind(jr.id).run();
+        await env.DB.prepare("UPDATE join_requests SET status = 'rejected', approved_by = ? WHERE id = ?").bind(person.id, jr.id).run();
         return back(ctx, '/people', 'Request rejected.');
       }
       if (jr.role === 'student') {
@@ -379,10 +384,11 @@ export async function people(ctx) {
         } catch { return back(ctx, '/people', `Error: matric number ${jr.matric} is already used in this account.`); }
       }
       await env.DB.prepare('INSERT OR IGNORE INTO roles (person_id, account_id, role, scope, created_at) VALUES (?, ?, ?, ?, ?)').bind(jr.person_id, account.id, jr.role, '', nowIso()).run();
-      await env.DB.prepare("UPDATE join_requests SET status = 'approved' WHERE id = ?").bind(jr.id).run();
+      await env.DB.prepare("UPDATE join_requests SET status = 'approved', approved_by = ? WHERE id = ?").bind(person.id, jr.id).run();
       await audit(env, account.id, person.id, 'join.approve', `${jr.role} ${jr.person_id}`);
       return back(ctx, '/people', 'Approved.');
     }
+    need(access.manage);
     if (f.action === 'role') {
       const role = f.role;
       if (!['admin', 'hod', 'exam_officer', 'course_coordinator', 'level_adviser', 'lecturer'].includes(role)) return back(ctx, '/people', 'Error: choose a role.');
@@ -394,7 +400,8 @@ export async function people(ctx) {
         p = { id: randomId() };
         await env.DB.prepare('INSERT INTO people (id, email, name, phone, created_at) VALUES (?, ?, ?, ?, ?)').bind(p.id, email, f.name || email, phone, nowIso()).run();
       } else if (phone) await env.DB.prepare('UPDATE people SET phone = ? WHERE id = ? AND phone IS NULL').bind(phone, p.id).run();
-      const scope = role === 'level_adviser' ? String(Number(f.level) || 100) : '';
+      if (role === 'level_adviser' && !parseLevel(f.level)) return back(ctx, '/people', LEVEL_ERROR);
+      const scope = role === 'level_adviser' ? String(parseLevel(f.level)) : '';
       await env.DB.prepare('INSERT OR IGNORE INTO roles (person_id, account_id, role, scope, created_at) VALUES (?, ?, ?, ?, ?)').bind(p.id, account.id, role, scope, nowIso()).run();
       await audit(env, account.id, person.id, 'role.add', `${role} ${email}`);
       return back(ctx, '/people', `${ROLE_LABELS[role]} added. They sign in with Google using ${email}.`);
@@ -406,18 +413,22 @@ export async function people(ctx) {
     }
     return back(ctx, '/people');
   }
-  const { results: pending } = await env.DB.prepare("SELECT j.*, p.name, p.email FROM join_requests j JOIN people p ON p.id = j.person_id WHERE j.account_id = ? AND j.status = 'pending' ORDER BY j.created_at").bind(account.id).all();
-  const { results: staff } = await env.DB.prepare("SELECT r.id, r.role, r.scope, p.id AS person_id, p.name, p.email, p.phone FROM roles r JOIN people p ON p.id = r.person_id WHERE r.account_id = ? AND r.role != 'student' ORDER BY r.role, p.name").bind(account.id).all();
+  const { results: allPending } = await env.DB.prepare("SELECT j.*, p.name, p.email FROM join_requests j JOIN people p ON p.id = j.person_id WHERE j.account_id = ? AND j.status = 'pending' ORDER BY j.created_at").bind(account.id).all();
+  const pending = allPending.filter((j) => access.manage || j.role === 'student');
+  const { results: staff } = access.manage ? await env.DB.prepare("SELECT r.id, r.role, r.scope, p.id AS person_id, p.name, p.email, p.phone FROM roles r JOIN people p ON p.id = r.person_id WHERE r.account_id = ? AND r.role != 'student' ORDER BY r.role, p.name").bind(account.id).all() : { results: [] };
   const { results: students } = await env.DB.prepare("SELECT s.matric, s.level, p.name, p.email FROM students s JOIN people p ON p.id = s.person_id WHERE s.account_id = ? ORDER BY s.level, s.matric LIMIT 500").bind(account.id).all();
   const domainMatch = (email) => account.email_domain && email.toLowerCase().endsWith('@' + account.email_domain.toLowerCase());
-  return view(ctx, 'People', '/people', html`<h1>People</h1><p>Join code: <strong>${account.join_code}</strong></p>
-    <h2>Waiting for approval</h2>${pending.length ? html`<table><tr><th>Name</th><th>Email</th><th>As</th><th>Matric · level</th><th></th></tr>${pending.map((j) => html`<tr><td>${j.name}</td><td>${j.email}${domainMatch(j.email) ? html` <span class="tag">domain matches</span>` : ''}</td><td>${j.role}</td><td>${j.matric ? `${j.matric} · ${j.level}` : ''}</td>
-      <td><form class="inline" method="post"><input type="hidden" name="request_id" value="${j.id}"><button name="action" value="approve">Approve</button> <button class="quiet" name="action" value="reject">Reject</button></form></td></tr>`)}</table>` : html`<p class="muted">No requests waiting.</p>`}
-    <h2>Staff and roles</h2><table><tr><th>Name</th><th>Email</th><th>Phone</th><th>Role</th><th></th></tr>${staff.map((s) => html`<tr><td>${s.name}</td><td>${s.email}</td><td>${s.phone || ''}</td><td>${ROLE_LABELS[s.role]}${s.scope ? ` (${s.scope} level)` : ''}</td>
+  const asLabel = { student: 'Student', lecturer: 'Teacher (lecturer)', hod: 'Head of Department', admin: 'Administrator' };
+  return view(ctx, 'People', '/people', html`<h1>People</h1><p>Join code: <strong>${account.join_code}</strong> · people enter it at <a href="/join">/join</a> and choose student, teacher, HOD or administrator.</p>
+    <h2>Waiting for approval</h2>
+    <p class="muted">${access.manage ? 'Lecturers approve students; the HOD or an administrator approves lecturers; only an administrator approves a new HOD or administrator.' : 'As a lecturer you approve students who ask to join.'}</p>
+    ${pending.length ? html`<table><tr><th>Name</th><th>Email</th><th>As</th><th>Matric · level</th><th></th></tr>${pending.map((j) => html`<tr><td>${j.name}</td><td>${j.email}${domainMatch(j.email) ? html` <span class="tag">domain matches</span>` : ''}</td><td>${asLabel[j.role] || j.role}</td><td>${j.matric ? `${j.matric} · ${j.level}` : ''}</td>
+      <td>${canApprove(access, j.role) ? html`<form class="inline" method="post"><input type="hidden" name="request_id" value="${j.id}"><button name="action" value="approve">Approve</button> <button class="quiet" name="action" value="reject">Reject</button></form>` : html`<span class="muted">An administrator approves this</span>`}</td></tr>`)}</table>` : html`<p class="muted">No requests waiting.</p>`}
+    ${access.manage ? html`<h2>Staff and roles</h2><table><tr><th>Name</th><th>Email</th><th>Phone</th><th>Role</th><th></th></tr>${staff.map((s) => html`<tr><td>${s.name}</td><td>${s.email}</td><td>${s.phone || ''}</td><td>${ROLE_LABELS[s.role]}${s.scope ? ` (${s.scope} level)` : ''}</td>
       <td><form class="inline" method="post"><input type="hidden" name="role_id" value="${s.id}"><input type="hidden" name="person_id" value="${s.person_id}"><input type="hidden" name="role" value="${s.role}"><button class="quiet" name="action" value="remove">Remove</button></form></td></tr>`)}</table>
     <h2>Add staff</h2><form class="box" method="post"><input type="hidden" name="action" value="role">
       <div class="row"><label>Email (their Google account)<input type="email" name="email" required></label><label>Name<input name="name"></label><label>Phone (optional)<input type="tel" name="phone" placeholder="+234 803 123 4567"></label></div>
       <div class="row"><label>Role<select name="role"><option value="lecturer">Lecturer</option><option value="level_adviser">Level adviser</option><option value="exam_officer">Exam officer</option><option value="course_coordinator">Course coordinator</option><option value="hod">Head of Department</option><option value="admin">Account administrator</option></select></label>
-      <label>Level (advisers)<select name="level">${[100, 200, 300, 400, 500].map((l) => html`<option>${l}</option>`)}</select></label></div><button>Add</button></form>
+      <label>Level (advisers only)${levelInput('level', '', { required: false })}</label></div><button>Add</button></form>` : ''}
     <h2>Students (${students.length})</h2>${students.length ? html`<table><tr><th>Matric</th><th>Name</th><th>Level</th><th>Email</th></tr>${students.map((s) => html`<tr><td>${s.matric}</td><td>${s.name}</td><td>${s.level}</td><td class="muted">${s.email}</td></tr>`)}</table>` : html`<p class="muted">No students yet. Share the join code.</p>`}`);
 }

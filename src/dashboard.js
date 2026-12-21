@@ -101,6 +101,10 @@ export async function dashboard(ctx, sem) {
     );
     if (ids.teach.size) tiles.push({ href: `${base}/courses?show=teach`, ic: 'finger', label: 'Take attendance', value: raw('&rarr;'), sub: 'QR, typed code or by hand', tone: 'go' });
   }
+  if (access.lecturer && !access.manage) {
+    const n = (await env.DB.prepare("SELECT COUNT(*) AS n FROM join_requests WHERE account_id = ? AND status = 'pending' AND role = 'student'").bind(account.id).first()).n;
+    tiles.push({ href: `${base}/people`, ic: 'user', label: 'Student requests', value: n, sub: 'waiting for you to approve', tone: n ? 'warn' : '' });
+  }
 
   if (access.manage || access.overseer || access.owner) {
     const m = await env.DB.prepare(`SELECT (SELECT COUNT(*) FROM students WHERE account_id = ?) AS students,

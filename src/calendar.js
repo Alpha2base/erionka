@@ -1,7 +1,7 @@
 // Calendar: month, week and day views of events, semester dates and timetabled classes.
 // Weekly classes are laid out on every matching day of the lecture period, except holidays and closures.
 
-import { html, form, redirect, nowIso, isIsoDate, fmtDate, fmtTime, HttpError } from './util.js';
+import { html, form, redirect, nowIso, isIsoDate, fmtDate, fmtTime, HttpError, parseLevel, levelInput, LEVEL_ERROR } from './util.js';
 import { page } from './layout.js';
 import { slotsFor, studentRecord, myCourseIds } from './data.js';
 
@@ -147,14 +147,14 @@ export async function calendar(ctx) {
 
   const upcoming = await visibleEvents(env, account, access, person, today, addDays(today, 60));
   const who = (e) => (e.visibility === 'account' ? 'Everyone' : e.visibility === 'staff' ? 'Staff only' : e.visibility === 'level' ? `${e.level} level` : e.course_code || 'Course');
-  const { results: courses } = await env.DB.prepare('SELECT id, code FROM courses WHERE account_id = ? AND (? OR lecturer_id = ? OR id IN (SELECT course_id FROM course_staff WHERE person_id = ? AND role = ?)) ORDER BY code')
+  const { results: courses } = await env.DB.prepare('SELECT id, code, level FROM courses WHERE account_id = ? AND (? OR lecturer_id = ? OR id IN (SELECT course_id FROM course_staff WHERE person_id = ? AND role = ?)) ORDER BY code')
     .bind(account.id, access.manage ? 1 : 0, person.id, person.id, 'lecturer').all();
   const canAdd = access.manage || courses.length > 0;
   return page({ title: 'Calendar', person, account, access, active: '/calendar', flash: url.searchParams.get('msg') || '', body: html`
     <div class="cal-bar"><h1>${title}</h1>
       <div class="seg" role="tablist">${['month', 'week', 'day'].map((v) => html`<a role="tab" aria-selected="${String(v === view)}" class="${v === view ? 'on' : ''}" href="${link(v, date)}">${v[0].toUpperCase() + v.slice(1)}</a>`)}</div>
       <div class="nav"><a class="btn quiet" href="${link(view, prev)}" aria-label="Previous">‹</a><a class="btn quiet" href="${link(view, today)}">Today</a><a class="btn quiet" href="${link(view, next)}" aria-label="Next">›</a></div></div>
-    ${access.manage ? html`<p class="muted lv">Classes for level: <a href="?view=${view}&date=${date}" class="${level ? '' : 'on'}">all</a>${[100, 200, 300, 400, 500].map((l) => html` · <a href="?view=${view}&date=${date}&level=${l}" class="${String(l) === level ? 'on' : ''}">${l}</a>`)}</p>` : ''}
+    ${access.manage ? html`<p class="muted lv">Classes for level: <a href="?view=${view}&date=${date}" class="${level ? '' : 'on'}">all</a>${[...new Set(courses.map((c) => c.level))].sort((a, b) => a - b).map((l) => html` · <a href="?view=${view}&date=${date}&level=${l}" class="${String(l) === level ? 'on' : ''}">${l}</a>`)}</p>` : ''}
     ${body}
     ${upcoming.length ? html`<h2>Coming up</h2><ul class="upcoming">${upcoming.map((e) => html`<li><span class="when">${fmtDate(e.start_date)}${e.end_date !== e.start_date ? html` – ${fmtDate(e.end_date)}` : ''}</span> ${chip({ title: e.title, kind: e.is_closure ? 'closure' : e.visibility === 'course' ? 'course' : 'event', note: e.course_code || '' })} <span class="muted">${who(e)}</span></li>`)}</ul>` : ''}
     <p class="legend"><span class="ev ev-key">Semester dates</span> <span class="ev ev-event">Events</span> <span class="ev ev-course">Course events</span> <span class="ev ev-closure">Holidays and closures</span></p>
@@ -162,7 +162,7 @@ export async function calendar(ctx) {
       <label>Title<input name="title" required maxlength="120"></label>
       <div class="row"><label>Start<input type="date" name="start_date" value="${date}" required></label><label>End (optional)<input type="date" name="end_date"></label></div>
       <div class="row"><label>Who sees it<select name="visibility">${access.manage ? html`<option value="account">Everyone in the account</option><option value="staff">Staff only</option><option value="level">One level</option>` : ''}<option value="course">One course</option></select></label>
-      <label>Level (for one level)<select name="level"><option value="">–</option>${[100, 200, 300, 400, 500].map((l) => html`<option>${l}</option>`)}</select></label>
+      <label>Level (for one level)${levelInput('level', '', { required: false })}</label>
       <label>Course (for one course)<select name="course_id"><option value="">–</option>${courses.map((c) => html`<option value="${c.id}">${c.code}</option>`)}</select></label></div>
       ${access.manage ? html`<label class="check"><input type="checkbox" name="is_closure" value="1"> Holiday or closure (pauses classes and attendance)</label>` : ''}
       <button>Add event</button></form></details>` : ''}` });
@@ -187,7 +187,8 @@ async function addEvent(ctx) {
     if (!access.manage && !ids.teach.has(c.id)) return back('Error: that is not your course.');
     courseId = c.id;
   }
-  const level = vis === 'level' ? Number(f.level) || null : null;
+  const level = vis === 'level' ? parseLevel(f.level) : null;
+  if (vis === 'level' && !level) return back(LEVEL_ERROR);
   await env.DB.prepare('INSERT INTO events (account_id, title, start_date, end_date, visibility, level, course_id, is_closure, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
     .bind(account.id, f.title.slice(0, 120), f.start_date, end, vis, level, courseId, f.is_closure && access.manage ? 1 : 0, person.id, nowIso()).run();
   return back('Event added.');

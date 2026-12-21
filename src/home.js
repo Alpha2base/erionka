@@ -1,10 +1,11 @@
 // Pages outside any one account: landing, sign-in, my page, opening an account, joining one, check-in.
 
-import { html, form, redirect, nowIso, slugify, shortCode, randomId, fmtTime, json, HttpError } from './util.js';
+import { html, raw, form, redirect, nowIso, slugify, shortCode, randomId, fmtTime, json, HttpError, parseLevel, levelInput, LEVEL_ERROR } from './util.js';
 import { page } from './layout.js';
 import { ROLE_LABELS } from './roles.js';
 import { googleConfigured, isOwner } from './auth.js';
 import { audit, slotsFor, currentSemester } from './data.js';
+import { icon } from './dashboard.js';
 
 const flash = (url) => url.searchParams.get('msg') || '';
 
@@ -38,6 +39,10 @@ export function landing(ctx) {
       ${panels.map(([t, ico, c, d, w], i) => html`<div class="panel" data-a="${i * 90}" style="--c:${c};--w:${w};--d:${-i * 1.2}s"><b><span>${ico}</span>${t}</b><small>${d}</small><div class="bar"><i></i></div></div>`)}
     </div><p class="scene-hint">Drag to turn</p></div>
   </section>
+  <section class="entrance reveal"><h2>Come in as</h2>
+    <p class="muted">Choose who you are. You sign in with Google, enter your department's join code, and someone in the department approves you.</p>
+    <div class="tiles enter-tiles">${Object.entries(JOIN_ROLES).map(([k, r]) => html`<a class="tile" href="/join?as=${k}" data-tilt><span class="ti">${icon(joinIcon[k])}</span><b class="tl">${r.label}</b><small>${r.what}</small><span class="go">Join as ${r.label.split(' (')[0].toLowerCase()} &rarr;</span></a>`)}</div>
+    <p class="muted">Opening a new department instead? <a href="/new">Open an account</a>.</p></section>
   <div class="stats">
     <div class="card" data-tilt><div class="k">Free for up to</div><div class="v" data-count="50">50</div><div class="k">students per account</div></div>
     <div class="card" data-tilt><div class="k">Check-in code changes every</div><div class="v" data-count="10">10</div><div class="k">seconds</div></div>
@@ -126,31 +131,45 @@ export async function openAccount(ctx) {
 
 // ---------------------------------------------------------------- join with a code
 
+// Who may ask to join with a code. Every request waits for approval: lecturers approve students,
+// administrators and HODs approve lecturers, and only an administrator approves a new HOD or administrator.
+export const JOIN_ROLES = {
+  student: { label: 'Student', what: 'Register courses, check in to classes, take assessments, see results.' },
+  lecturer: { label: 'Teacher (lecturer)', what: 'Take attendance, see student lists, set and mark assessments.' },
+  hod: { label: 'Head of Department', what: 'Run the department: courses, timetable, staff, reports.' },
+  admin: { label: 'Administrator', what: 'Set up the account, people, join requests and semester dates.' },
+};
+export const joinIcon = { student: 'user', lecturer: 'finger', hod: 'flag', admin: 'people' };
+
 export async function join(ctx) {
   const { env, person, request, url } = ctx;
-  if (!person) return redirect('/login?next=/join');
+  const as = JOIN_ROLES[url.searchParams.get('as')] ? url.searchParams.get('as') : 'student';
+  if (!person) return redirect('/login?next=' + encodeURIComponent(`/join?as=${as}`));
   if (request.method === 'POST') {
     const f = await form(request);
     const acc = await env.DB.prepare('SELECT * FROM accounts WHERE join_code = ?').bind(String(f.code || '').toUpperCase().replace(/\s/g, '')).first();
-    if (!acc) return redirect('/join?msg=' + encodeURIComponent('Error: no account has that join code.'));
-    const role = f.role === 'lecturer' ? 'lecturer' : 'student';
+    if (!acc) return redirect(`/join?as=${as}&msg=` + encodeURIComponent('Error: no account has that join code.'));
+    const role = JOIN_ROLES[f.role] ? f.role : 'student';
     let matric = null, level = null;
     if (role === 'student') {
-      matric = String(f.matric || '').toUpperCase().slice(0, 30);
-      level = Number(f.level);
-      if (!matric) return redirect('/join?msg=' + encodeURIComponent('Error: enter your matric number.'));
-      if (![100, 200, 300, 400, 500, 600].includes(level)) return redirect('/join?msg=' + encodeURIComponent('Error: choose your level.'));
+      matric = String(f.matric || '').toUpperCase().trim().slice(0, 30);
+      level = parseLevel(f.level);
+      if (!matric) return redirect('/join?as=student&msg=' + encodeURIComponent('Error: enter your matric number.'));
+      if (!level) return redirect('/join?as=student&msg=' + encodeURIComponent(LEVEL_ERROR));
     }
     await env.DB.prepare(`INSERT INTO join_requests (account_id, person_id, role, matric, level, status, created_at) VALUES (?, ?, ?, ?, ?, 'pending', ?)
       ON CONFLICT (account_id, person_id, role) DO UPDATE SET matric = excluded.matric, level = excluded.level, status = CASE WHEN join_requests.status = 'approved' THEN 'approved' ELSE 'pending' END`)
       .bind(acc.id, person.id, role, matric, level, nowIso()).run();
-    return redirect('/me?msg=' + encodeURIComponent(`Request sent to ${acc.name}. You will see it under My accounts once approved.`));
+    const who = role === 'student' ? 'a lecturer or the department' : role === 'lecturer' ? 'the HOD or an administrator' : 'an administrator';
+    return redirect('/me?msg=' + encodeURIComponent(`Request sent to ${acc.name} as ${JOIN_ROLES[role].label}. ${who[0].toUpperCase() + who.slice(1)} will approve it; you will then see it under My accounts.`));
   }
   return page({ title: 'Join an account', person, flash: flash(url), body: html`<h1>Join an account</h1>
-    <form class="box" method="post"><label>Join code (from your department)<input name="code" required autocapitalize="characters"></label>
-    <label>I am a<select name="role"><option value="student">Student</option><option value="lecturer">Lecturer</option></select></label>
-    <div class="row"><label>Matric number (students)<input name="matric"></label><label>Level (students)<select name="level">${[100, 200, 300, 400, 500, 600].map((l) => html`<option>${l}</option>`)}</select></label></div>
-    <button>Send request</button></form>` });
+    <p>Choose who you are, then enter the join code from your department. Someone in the department approves every request.</p>
+    <form class="box join-form" method="post">
+      <fieldset class="rolepick"><legend>I am joining as</legend>${Object.entries(JOIN_ROLES).map(([k, r]) => html`<label class="tick"><input type="radio" name="role" value="${k}" ${k === as ? raw('checked') : ''}><span><b>${r.label}</b><small>${r.what}</small></span></label>`)}</fieldset>
+      <label>Join code (from your department)<input name="code" required autocapitalize="characters" autocomplete="off"></label>
+      <div class="row student-only"><label>Matric number (students)<input name="matric"></label><label>Level (students; type it, e.g. 400 or 700)${levelInput('level', '', { required: false })}</label></div>
+      <button>Send request</button></form>` });
 }
 
 // ---------------------------------------------------------------- check-in

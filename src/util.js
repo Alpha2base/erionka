@@ -76,3 +76,14 @@ export const redirect = (to, status = 303, headers = {}) => new Response(null, {
 export class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
+
+// Levels: typed by hand, in hundreds from 100 to 1000 (postgraduate and long programmes go past 400).
+// Suggestions come from the shared <datalist id="level-hints"> in the page layout.
+export const LEVEL_HINTS = [100, 200, 300, 400, 500, 600, 700, 800, 900, 1000];
+export function parseLevel(v) {
+  const n = Number(String(v ?? '').replace(/\s*l(evel)?$/i, '').trim());
+  return Number.isInteger(n) && n >= 100 && n <= 1000 && n % 100 === 0 ? n : null;
+}
+export const LEVEL_ERROR = 'Error: type a level in hundreds, from 100 to 1000 (for example 400 or 700).';
+export const levelInput = (name = 'level', value = '', { required = true } = {}) =>
+  html`<input type="number" name="${name}" value="${value}" min="100" max="1000" step="100" list="level-hints" inputmode="numeric" placeholder="e.g. 400" ${required ? raw('required') : ''}>`;
