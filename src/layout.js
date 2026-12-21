@@ -250,18 +250,18 @@ animation:pop 1.1s cubic-bezier(.1,.8,.3,1) calc(.7s + var(--d)) forwards;transf
 @keyframes pop{30%{opacity:1}to{opacity:0;transform:rotate(var(--a)) translateY(-120px) rotate(200deg)}}
 @media (prefers-reduced-motion:reduce){.coin,.coin .t,.burst i,.qr-card,.warn-icon{animation:none!important}.coin .t{stroke-dashoffset:0}}`;
 
-export function page({ title, person, account, access, active = '', body, flash = '' }) {
+export function page({ title, person, account, access, active = '', body, flash = '', head = '', scripts = '' }) {
   const nav = account ? accountNav(account, access, active) : '';
   return new Response(html`<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} · Erionka</title>
 <link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#3b5bfd">
 <style>${raw(CSS)}
-${raw(PALETTE_CSS)}</style></head><body>
+${raw(PALETTE_CSS)}</style>${head}</head><body>
 <header><a class="brand" href="/"><i>E</i>Erionka</a>${account ? html`<span>${account.name}${account.institution ? html` <span class="muted">· ${account.institution}</span>` : ''}${account.verified ? '' : html` <span class="tag">unverified</span>`}${account.demo ? html` <span class="tag">demo</span>` : ''}</span>` : ''}
 <a class="theme-link" href="/theme" title="Colour theme" aria-label="Colour theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.6-.8 1.6-1.6 0-1-.9-1.4-.9-2.3 0-.9.7-1.6 1.6-1.6H17a4 4 0 0 0 4-4C21 6.6 17 3 12 3z"/><circle cx="7.5" cy="11" r="1.2"/><circle cx="10" cy="7" r="1.2"/><circle cx="15" cy="7.5" r="1.2"/></svg></a><span class="who">${person ? html`${person.name} · <a href="/me">My page</a> · <form class="inline" method="post" action="/logout"><button class="quiet" style="padding:2px 8px">Sign out</button></form>` : html`<a href="/login">Sign in</a>`}</span></header>
 <div class="wrap">${nav}<main>${pagenav(account, person, active, title)}${flash ? html`<div class="note ${flash.startsWith('Error') ? 'err' : 'ok'}">${flash}</div>` : ''}${body}</main></div>
 <datalist id="level-hints">${LEVEL_HINTS.map((l) => html`<option value="${l}">`)}</datalist>
-<script src="/app.js" defer></script></body></html>`.toString(), { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
+<script src="/app.js" defer></script>${scripts}</body></html>`.toString(), { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
 }
 
 // Back and Home on every page. Back returns to the previous page when it was on this site (app.js),

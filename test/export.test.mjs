@@ -82,3 +82,22 @@ test('the guide: a first dashboard tile, steps by role, and a PDF manual', async
   assert.equal(m.type, 'application/pdf');
   assert.match(text(m.bytes), /How to use Erionka/);
 });
+
+test('the handbook: 3D chapter wheel, contents, chapters with links, demo buttons, and the full PDF', async () => {
+  const { get } = await setup();
+  const g = text((await get('/guide?role=student')).bytes);
+  assert.match(g, /<script src="\/guide\.js" defer><\/script>/);
+  assert.match(g, /<link rel="stylesheet" href="\/guide\.css">/);
+  assert.match(g, /id="wheel"/);
+  assert.match(g, /<aside class="toc" id="contents"/);
+  for (const id of ['welcome', 'join', 'timetable', 'attendance', 'checkin', 'assessments', 'marking', 'reports', 'exports', 'faq', 'glossary']) {
+    assert.match(g, new RegExp(`<section class="chapter[^"]*" id="${id}"`), id);
+    assert.match(g, new RegExp(`href="#${id}"`), `contents link to ${id}`);
+  }
+  assert.match(g, /href="\/join"/);
+  assert.match(g, /action="\/auth\/demo"[^>]*>.*name="next" value="\/a\/demo-computer-science\/attendance"/s);
+  assert.doesNotMatch(g, /<script>(?!<\/script>)/, 'no inline scripts (CSP)');
+  const m = await get('/guide?all=1&format=pdf');
+  assert.equal(m.type, 'application/pdf');
+  assert.match(text(m.bytes), /Troubleshooting/);
+});
