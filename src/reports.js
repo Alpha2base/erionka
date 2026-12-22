@@ -8,7 +8,7 @@ import { KINDS } from './teaching.js';
 import { wantExport, exportBar, exportResponse } from './export.js';
 import { tzOf, tzShort, localStamp, localDate, localTime } from './tz.js';
 import { cgpaOf } from './transcript.js';
-import { insightData, insightPage, insightHead, insightScripts } from './insights.js';
+import { insightData, studentData, insightPage, insightHead, insightScripts } from './insights.js';
 
 const r1 = (n) => (n === null || n === undefined || Number.isNaN(n) ? null : Math.round(n * 10) / 10);
 
@@ -81,10 +81,12 @@ export async function reports(ctx) {
   need(access.member);
   const sem = await currentSemester(env, account.id);
   const parts = [];
+  // A student's own dashboard. Staff who also study open it with ?mine=1.
+  const own = access.student && (!access.staff || url.searchParams.get('mine') === '1');
 
   if (access.student) {
     // This semester's courses (GPA so far); earlier semesters are on the transcript, with the CGPA.
-    const { results: mine } = await env.DB.prepare(`SELECT c.id, c.code, c.title, c.units FROM registrations r JOIN courses c ON c.id = r.course_id WHERE r.account_id = ? AND r.person_id = ? AND (? IS NULL OR c.semester_id = ?) ORDER BY c.code`).bind(account.id, person.id, sem?.id ?? null, sem?.id ?? null).all();
+    const { results: mine } = await env.DB.prepare(`SELECT c.id, c.code, c.title, c.units, c.level, c.category FROM registrations r JOIN courses c ON c.id = r.course_id WHERE r.account_id = ? AND r.person_id = ? AND (? IS NULL OR c.semester_id = ?) ORDER BY c.code`).bind(account.id, person.id, sem?.id ?? null, sem?.id ?? null).all();
     const record = await cgpaOf(env, account.id, person.id);
     const { totals } = await courseTotals(env, account.id, { personId: person.id, onlyReleased: true });
     const att = await attendance(env, account.id, person.id);
@@ -100,8 +102,12 @@ export async function reports(ctx) {
     });
     const gpa = units ? points / units : null;
     const attAll = rows.reduce((s, r) => [s[0] + r.came, s[1] + r.held], [0, 0]);
+    if (own && url.searchParams.get('data') === '1') {
+      const data = await studentData(ctx, { rows: rows.map((r) => ({ c: r.c, t: r.t?.total ?? null, held: r.held, came: r.came })), sem, record, limits: { attendance: AT_RISK_ATTENDANCE, pass: PASS } });
+      return new Response(JSON.stringify(data), { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
+    }
     const fx = wantExport(url);
-    if (fx && (!access.staff || url.searchParams.get('mine') === '1')) {
+    if (fx && own) {
       const me = await env.DB.prepare('SELECT matric, level FROM students WHERE account_id = ? AND person_id = ?').bind(account.id, person.id).first();
       return exportResponse(fx, { filename: `${account.slug}-my-progress`, title: `${person.name}: progress report`,
         subtitle: `${account.name}${me ? ` · ${me.matric} · ${me.level} level` : ''}${sem ? ` · ${sem.session_label} ${sem.name}` : ''} · GPA this semester so far ${gpa === null ? '-' : gpa.toFixed(2)} · CGPA ${record.cgpa === null ? '-' : record.cgpa.toFixed(2)} · attendance ${attAll[1] ? `${pct(...attAll)}%` : '-'}`,
@@ -124,6 +130,13 @@ export async function reports(ctx) {
         <td><a href="/a/${account.slug}/assessments/${i.id}">${i.title}</a> <span class="muted small">${KINDS[i.kind]}</span></td><td>${i.score === null ? html`<span class="muted">not marked</span>` : `${fmt(i.score)} / ${fmt(i.max_score)}`}</td><td>${fmt(i.weight)}%</td><td class="small">${i.feedback || ''}</td></tr>`)}</table>` : ''}
       ${exportBar(new URL(access.staff ? '?mine=1' : '?', url), 'Download my report')}
       <p class="muted small">Totals use released results only, so they can change until all results are out. Grades: A 70+, B 60+, C 50+, D 45+, E 40+, F below 40.</p>`);
+    if (own) {
+      const tab = url.searchParams.get('tab') === 'marks' ? 'marks' : '', q = access.staff ? 'mine=1&' : '';
+      const tabs = html`<div class="seg tabs" role="tablist">${[['', 'Dashboard'], ['marks', 'Marks and feedback']].map(([k, l]) => html`<a role="tab" aria-selected="${String(tab === k)}" class="${tab === k ? 'on' : ''}" href="?${q}${k ? `tab=${k}` : ''}">${l}</a>`)}</div>`;
+      if (tab) return view(ctx, 'My progress', '/reports', html`<h1>My progress</h1>${tabs}${parts}`);
+      return page({ wide: true, title: 'My progress', person, account, access, active: '/reports', body: html`<h1>My progress</h1>${tabs}${insightPage(`?${q}data=1`, parts)}`, head: insightHead, scripts: insightScripts, flash: url.searchParams.get('msg') || '' });
+    }
+    parts.unshift(html`<p><a class="btn quiet" href="?mine=1">My own dashboard</a></p>`);
   }
 
   if (access.staff) {

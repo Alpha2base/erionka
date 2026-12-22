@@ -284,10 +284,14 @@ const PERSONA_TILES = {
 
 export function demoPage(ctx) {
   if (!ctx.demo) throw new HttpError(404, 'Page not found.');
+  return page({ title: 'Demo', person: ctx.person, body: html`<div class="dash"><h1>Try the pilot demo</h1>${demoPeople(ctx)}</div>` });
+}
+
+// Who to be in the demo. Also the Demo tab of the owner console.
+export function demoPeople(ctx) {
   const own = ctx.env.DEMO_MODE === 'owner';
   const people = [...Object.entries(PERSONAS).map(([k, p]) => [k, p.name]), ['newstudent', 'New student (no department yet)']];
-  return page({ title: 'Demo', person: ctx.person, body: html`<div class="dash"><h1>Try the pilot demo</h1>
-    <p>A sample Computer Science department with 40 students at 300 level, six courses, a timetable (with one clash on purpose), attendance, quizzes and marks. Everything is made up. Pick who to be:</p>
+  return html`<p>A sample Computer Science department with 40 students at 300 level, six courses, a timetable (with one clash on purpose), attendance, quizzes and marks. Everything is made up. Pick who to be:</p>
     <div class="tiles demo-tiles">${people.map(([k, name]) => {
       const t = PERSONA_TILES[k];
       return html`<form class="tile ${t.tone ? `t-${t.tone}` : ''}" method="post" action="/auth/demo" data-tilt>
@@ -297,7 +301,7 @@ export function demoPage(ctx) {
     })}</div>
     <p class="muted">New in the demo: a dashboard of tiles, Back and Home on every page, three ways to take attendance, compulsory, elective and optional courses, and analytics you can filter and export.</p>
     <p class="muted">${own ? 'Only you, the site owner, can open the demo. Sign out ends it.' : 'Changes you make in the demo are visible to other visitors.'}</p>
-    ${own && isDemoPerson(ctx.person) ? html`<form method="post" action="/auth/demo"><button class="quiet" name="as" value="me">Back to my own account</button></form>` : ''}</div>` });
+    ${own && isDemoPerson(ctx.person) ? html`<form method="post" action="/auth/demo"><button class="quiet" name="as" value="me">Back to my own account</button></form>` : ''}`;
 }
 
 export async function demoSignIn(ctx) {

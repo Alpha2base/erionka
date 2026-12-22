@@ -1,13 +1,14 @@
 // Platform owner console: every account, verification and usage at a glance, who has access, the site details
 // and the platform privacy policy.
 
-import { html, form, redirect, nowIso, fmtDate, HttpError } from './util.js';
+import { html, raw, form, redirect, nowIso, fmtDate, HttpError } from './util.js';
 import { page } from './layout.js';
 import { isOwner } from './auth.js';
 import { audit } from './data.js';
 import { platformPrivacyForm, privacyEditor } from './settings.js';
 import { siteDetails, siteForm } from './site.js';
 import { ROLE_LABELS } from './roles.js';
+import { demoPeople } from './demo.js';
 
 export async function ownerConsole(ctx) {
   const { env, person, request, url } = ctx;
@@ -30,6 +31,9 @@ export async function ownerConsole(ctx) {
     }
     return redirect('/owner');
   }
+  const tabs = (on) => html`<nav class="seg tabs" aria-label="Owner console">${[['', '/owner', 'Accounts'], ['access', '/owner#access', 'Who has access'], ['site', '/owner#site', 'Site details'], ['privacy', '/owner#privacy', 'Privacy policy'], ctx.demo && ['demo', '/owner?tab=demo', 'Demo']].filter(Boolean)
+    .map(([k, to, label]) => html`<a href="${to}" class="${on === k ? 'on' : ''}" ${on === k ? raw('aria-current="page"') : ''}>${label}</a>`)}</nav>`;
+  if (ctx.demo && url.searchParams.get('tab') === 'demo') return page({ title: 'Owner console', person, body: html`<div class="dash"><h1>Owner console</h1>${tabs('demo')}${demoPeople(ctx)}</div>` });
   const { results } = await env.DB.prepare(`SELECT a.*, (SELECT COUNT(*) FROM roles r WHERE r.account_id = a.id AND r.role = 'student') AS students,
       (SELECT p.email FROM roles r JOIN people p ON p.id = r.person_id WHERE r.account_id = a.id AND r.role = 'admin' ORDER BY r.id LIMIT 1) AS contact
     FROM accounts a ORDER BY a.verified, a.created_at DESC`).all();
@@ -40,7 +44,7 @@ export async function ownerConsole(ctx) {
   const verified = results.filter((a) => a.verified).length;
   const students = results.reduce((n, a) => n + a.students, 0);
   return page({ title: 'Owner console', person, flash: url.searchParams.get('msg') || '', body: html`<h1>Owner console</h1>
-    <p><a class="btn quiet small" href="#access">Who has access</a> <a class="btn quiet small" href="#site">Site details</a> <a class="btn quiet small" href="#privacy">Privacy policy</a>${ctx.demo ? html` <a class="btn quiet small" href="/demo">Open the demo</a>` : ''}</p>
+    ${tabs('')}
     <div class="cards"><div class="card"><div class="k">Accounts</div><div class="v">${results.length}</div></div>
       <div class="card"><div class="k">Awaiting verification</div><div class="v">${results.length - verified}</div></div>
       <div class="card"><div class="k">Students on platform</div><div class="v">${students}</div></div></div>

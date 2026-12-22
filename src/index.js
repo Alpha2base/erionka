@@ -114,6 +114,7 @@ async function route(request, env) {
     const account = await getAccountBySlug(env, m[1]);
     if (!account || (account.demo && !demo)) throw new HttpError(404, 'No account at this address.');
     const access = await accessFor(env, person, account, { owner: isOwner(env, person) });
+    access.demo = demo && (access.owner || isDemoPerson(person));   // shows Demo in the menu
     const actx = { ...ctx, account, access };
     const rest = m[2] || '';
     if (rest === '') return overview(actx);

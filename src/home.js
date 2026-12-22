@@ -124,7 +124,7 @@ export async function me(ctx) {
   }
   classes.sort((a, b) => a.start_min - b.start_min);
   return page({ title: 'My page', person, flash: flash(url), body: html`<h1>${person.name}</h1><p class="muted">${person.email}</p>
-    ${isOwner(env, person) ? html`<p><a class="btn" href="/owner">Owner console</a></p>` : ''}
+    ${isOwner(env, person) ? html`<p><a class="btn" href="/owner">Owner console</a>${ctx.demo ? html` <a class="btn quiet" href="/owner?tab=demo">Demo</a>` : ''}</p>` : ''}
     ${results.length ? profileForm(person, results.some((r) => r.role !== 'student')) : ''}
     ${results.some((r) => r.role === 'student') ? html`<p><a class="btn quiet" href="/me/passkey">Your check-in phone</a></p>` : ''}
     <h2>My accounts</h2>${accounts.size ? html`<table><tr><th>Account</th><th>My roles</th></tr>${[...accounts.values()].map((a) => html`<tr><td><a href="/a/${a.slug}">${a.name}</a>${a.institution ? html` <span class="muted">· ${a.institution}</span>` : ''}</td><td>${a.roles.join(', ')}</td></tr>`)}</table>`

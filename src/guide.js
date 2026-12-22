@@ -284,7 +284,9 @@ export const HANDBOOK = [
   { id: 'progress', title: 'My progress and attendance (students)', ic: 'chart', roles: ['student'], fig: 'bars',
     intro: 'My progress brings your results together; Attendance shows every class.',
     steps: [
-      ['My progress', 'This semester’s courses: your total so far, grade and GPA from released results, each released mark with feedback, and your attendance. A CGPA card links to your transcript.'],
+      ['My progress', 'Opens on your own dashboard: GPA, CGPA, totals, marks, attendance, a 3D view and a chart builder. It shows only your figures and released results. Press a bar to filter the other charts.'],
+      ['Marks and feedback', 'The second tab lists each released mark with its feedback, and your total, grade and attendance in every course.'],
+      ['Export', 'Press Export to save a chart, a page or everything as PNG, JPEG, PDF, Excel or CSV.'],
       ['Attendance', 'Your rate by course and your recent classes. Below 75% is in red.'],
       ['Download', 'Press Excel, PDF or CSV to keep your own copy.'],
     ],

@@ -1,5 +1,5 @@
 // The Reports dashboard. One set of figures (?data=1) drives every chart: click a bar, slice, dot or cell and all the
-// others follow. Everything is worked out in the browser; nothing is sent anywhere, and files are made on the device.
+// others follow. Students get the same dashboard about themselves (D.mine). Everything is worked out in the browser; nothing is sent anywhere, and files are made on the device.
 
 import { init } from './vendor/charts/charts.js';
 import { fileBytes, picturesPdf } from './files.js';
@@ -17,7 +17,8 @@ const sum = (xs) => xs.reduce((a, b) => a + b, 0);
 const mean = (xs) => (xs.length ? sum(xs) / xs.length : null);
 const quant = (v, p) => { const i = (v.length - 1) * p, a = Math.floor(i); return v[a] + (v[Math.min(a + 1, v.length - 1)] - v[a]) * (i - a); };
 const r1 = (n) => (n === null || n === undefined ? null : Math.round(n * 10) / 10);
-const show = (n, unit = '') => (n === null || n === undefined ? '–' : `${r1(n).toLocaleString('en-GB')}${unit}`);
+const rd = (n, dp = 1) => (n === null || n === undefined ? null : Math.round(n * 10 ** dp) / 10 ** dp);
+const show = (n, unit = '', dp = 1) => (n === null || n === undefined ? '–' : `${rd(n, dp).toLocaleString('en-GB', { minimumFractionDigits: dp > 1 ? dp : 0 })}${unit}`);
 
 let D;   // the figures
 const FACTS = {};
@@ -32,6 +33,8 @@ function prepare(data) {
   FACTS.class = D.classes;
   FACTS.mark = D.marks;
   FACTS.checkin = D.checkins;
+  FACTS.term = D.terms || [];
+  if (D.mine) forStudent();
 }
 
 // ---------------------------------------------------------------- what can be measured, and by what
@@ -55,6 +58,7 @@ const DIMS = {
   kind: { name: 'Kind of assessment', on: ['mark'], get: (r) => r.kind, label: (k) => D.kinds[k] || k, order: () => Object.keys(D.kinds) },
   state: { name: 'Status', on: ['mark'], get: (r) => r.state, label: (k) => k, order: () => ['Draft', 'Published', 'Released'] },
   item: { name: 'Assessment', on: ['mark'], get: (r) => r.id, label: (k) => { const a = D.marks.find((x) => x.id === k); return `${course(a).code} ${a.title}`; }, order: () => D.marks.map((a) => a.id) },
+  term: { name: 'Semester', on: ['term'], get: (r) => r.label, label: (k) => k, order: () => FACTS.term.map((s) => s.label) },
   how: { name: 'Check-in method', on: ['checkin'], get: (r) => r.how, label: (k) => HOW[k] || k, order: () => Object.keys(HOW) },
 };
 const vals = (rows, f) => rows.map((r) => r[f]).filter((x) => x !== null);
@@ -80,6 +84,43 @@ const MEASURES = {
   waiting: { name: 'Waiting to be marked', on: 'mark', adds: true, of: (as) => sum(as.map((a) => a.waiting)) },
   set: { name: 'Assessments', on: 'mark', adds: true, of: (as) => as.length },
 };
+// A student's own dashboard: a class of one, so turnout is their attendance. Other people's figures are never sent.
+function forStudent() {
+  for (const k of ['students', 'median', 'pass', 'attendance', 'risk', 'markpass', 'handed', 'entries', 'present', 'waiting']) delete MEASURES[k];
+  MEASURES.results.name = 'Courses with results';
+  MEASURES.turnout.name = 'Attendance';
+  const points = (r) => D.grades.find(([min]) => r.t >= min)[2];
+  Object.assign(MEASURES, {
+    present: { name: 'Classes attended', on: 'class', adds: true, of: (ms) => sum(ms.map((m) => m.n)) },
+    missed: { name: 'Classes missed', on: 'class', adds: true, of: (ms) => ms.filter((m) => !m.n).length },
+    waiting: { name: 'Handed in, no result yet', on: 'mark', adds: true, of: (as) => sum(as.map((a) => a.waiting)) },
+    gpa: { name: 'GPA so far', on: 'result', dp: 2, max: 5, of: (rs) => { const g = rs.filter((r) => r.t !== null), u = sum(g.map((r) => course(r).units)); return u ? sum(g.map((r) => points(r) * course(r).units)) / u : null; } },
+    past: { name: 'GPA', on: 'term', dp: 2, max: 5, of: (ts) => mean(ts.map((s) => s.gpa)) },
+  });
+  DIMS.state.order = () => ['No result yet', 'Handed in', 'Result out'];
+  const line = ['column', 'bar', 'line', 'table'];
+  Object.assign(TILES, {
+    average: { ...TILES.average, title: 'My total in each course', note: 'So far, from released results.' },
+    grades: { ...TILES.grades, title: 'My grades' },
+    weeks: { title: 'My attendance by week', m: 'turnout', by: 'week', type: 'column', types: ['column', 'line', 'area', 'table'] },
+    terms: { title: 'GPA by semester', m: 'past', by: 'term', type: 'column', types: line, note: 'Semesters with final results, out of 5.00.' },
+    items: { ...TILES.items, title: 'Every mark so far' },
+    kinds: { ...TILES.kinds, title: 'My average by kind of work' },
+    kindcourse: { title: 'Kind of work in each course', m: 'mark', by: 'course', split: 'kind', type: 'column', types: ['column', 'bar', 'heat', 'bars3d', 'table'] },
+    states: { ...TILES.states, title: 'Where my work stands' },
+    attcourse: { title: 'My attendance in each course', m: 'turnout', by: 'course', type: 'bar', types: ['bar', 'column', 'table'] },
+    weekcourse: { ...TILES.weekcourse, title: 'My attendance: week by course' },
+    days: { ...TILES.days, title: 'My attendance by day' },
+    hours: { ...TILES.hours, title: 'My attendance by start time' },
+    ways: { ...TILES.ways, title: 'How I checked in' },
+    land: { ...TILES.land, title: 'My attendance landscape', note: 'Height is your attendance. Drag to turn, scroll to zoom.' },
+    city: { ...TILES.city, title: 'My marks by course and kind', m: 'mark', split: 'kind', wide: true, note: 'Height is your average mark. Drag to turn.' },
+  });
+  PAGES.splice(0, PAGES.length, ['summary', 'Summary', ['average', 'attcourse', 'items', 'weeks', 'terms']], ['results', 'Results', ['grades', 'kinds', 'kindcourse', 'states']],
+    ['attendance', 'Attendance', ['days', 'hours', 'weekcourse', 'ways']], ['3d', '3D view', ['land', 'city']], ['build', 'Build a chart', ['custom']]);
+  KPIS.splice(0, KPIS.length, { m: 'gpa', label: 'GPA so far' }, { m: 'cgpa', label: 'CGPA', dp: 2, fixed: () => D.cgpa }, { m: 'average', label: 'Average total' },
+    { m: 'turnout', label: 'Attendance', low: () => D.limits.attendance }, { m: 'missed', label: 'Classes missed' }, { m: 'waiting', label: 'Results to come' });
+}
 const TYPES = { bar: 'Bars', column: 'Columns', line: 'Line', area: 'Area', donut: 'Donut', tree: 'Treemap', heat: 'Heat map', bars3d: '3D bars', dots: 'Scatter', dots3d: '3D scatter', box: 'Box plot', flow: 'Flow', radar: 'Radar', table: 'Table' };
 
 // ---------------------------------------------------------------- the pages and their charts
@@ -163,14 +204,14 @@ function table(t) {
   const groups = group(rows, by);
   const keys = by.order().filter((k) => groups.has(k));
   const all = groups.size;
-  const cats = keys.map((k) => ({ k, label: by.label(k), full: (by.full || by.label)(k), v: m.of(groups.get(k)) })).filter((c) => c.v !== null && (c.v || t.by !== 'course' || all < 2));
+  const cats = keys.map((k) => ({ k, label: by.label(k), full: (by.full || by.label)(k), v: m.of(groups.get(k)) })).filter((c) => c.v !== null && (c.v || D.mine || t.by !== 'course' || all < 2));
   if (!split) return { cats, series: [{ k: '', label: m.name, v: cats.map((c) => c.v) }] };
   let parts = split.order().filter((k) => rows.some((r) => split.get(r) === k));
   // More than eight colours cannot be told apart: past that, the rest share one.
   const fold = parts.length > MANY + 1 && !['heat', 'bars3d', 'table'].includes(t.type) ? new Set(parts.slice(MANY)) : null;
   if (fold) parts = parts.slice(0, MANY);
   const inner = cats.map(({ k }) => group(groups.get(k), split));
-  const series = parts.map((p) => ({ k: p, label: split.label(p), v: inner.map((g) => (g.has(p) ? m.of(g.get(p)) : m.adds ? 0 : null)) }));
+  const series = parts.map((p) => ({ k: p, label: split.label(p), v: inner.map((g) => (g.has(p) ? m.of(g.get(p)) : m.adds ? 0 : null)) })).filter((s) => s.v.some((v) => v !== null));
   if (fold) series.push({ k: null, label: 'Other', v: inner.map((g) => m.of([...fold].flatMap((p) => g.get(p) || []))) });
   return { cats, series };
 }
@@ -191,7 +232,7 @@ function rowsOf(id, names = true) {
   if (t.kind === 'flow') return { columns: [DIMS[flowFrom()].name, 'Grade', 'Results'], rows: bands().map((b) => [DIMS[flowFrom()].label(b.l), b.g, b.n]) };
   if (t.kind === 'radar') return { columns: ['Course', ...AXES.map((m) => `${MEASURES[m].name} %`)], rows: trio().map((c) => [D.courses[c].code, ...profile(c).map(r1)]) };
   const d = table({ ...t, type: 'table' }), unit = MEASURES[t.m].unit ? ' %' : '';
-  return { columns: [DIMS[t.by].name, ...d.series.map((s) => s.label + unit)], rows: d.cats.map((c, i) => [c.full, ...d.series.map((s) => r1(s.v[i]))]) };
+  return { columns: [DIMS[t.by].name, ...d.series.map((s) => s.label + unit)], rows: d.cats.map((c, i) => [c.full, ...d.series.map((s) => rd(s.v[i], MEASURES[t.m].dp))]) };
 }
 
 // ---------------------------------------------------------------- drawing
@@ -258,7 +299,7 @@ function draw(t, o) {
       series: [{ type: 'radar', symbolSize: 7, data: cs.map((c, i) => { const v = profile(c); return { name: D.courses[c].code, value: v.map((x) => r1(x) ?? 0), real: v, itemStyle: { color: P.series[i] }, lineStyle: { width: 2 }, areaStyle: { opacity: 0.12 } }; }) }] };
   }
 
-  const d = table(t), m = MEASURES[t.m], unit = m.unit || '', by = DIMS[t.by];
+  const d = table(t), m = MEASURES[t.m], unit = m.unit || '', dp = m.dp, by = DIMS[t.by];
   const paint = (s, i) => (t.split === 'grade' ? P.grade[D.grades.findIndex((g) => g[1] === s.k)] : t.split === 'standing' ? P.standing[s.k] : s.k === null ? P.muted : t.split ? P.series[DIMS[t.split].order().indexOf(s.k) % 8] : accent);
   const one = !t.split;
   if (t.type === 'donut') {
@@ -273,7 +314,7 @@ function draw(t, o) {
   if (t.type === 'heat' || t.type === 'bars3d') {
     const list = one ? [{ k: '', label: m.name, v: d.series[0].v }] : d.series, cells = [];
     list.forEach((s, y) => s.v.forEach((v, x) => { if (v !== null && (v || !m.adds || t.type === 'heat')) cells.push({ value: [x, y, r1(v)], key: d.cats[x].k, key2: s.k }); }));
-    const top = unit ? 100 : Math.max(1, ...cells.map((c) => c.value[2])), low = unit ? Math.max(0, Math.floor(Math.min(100, ...cells.map((c) => c.value[2])) / 10) * 10) : 0;
+    const top = unit ? 100 : Math.max(1, ...cells.map((c) => c.value[2])), low = unit ? Math.max(0, Math.floor(Math.min(90, ...cells.map((c) => c.value[2])) / 10) * 10) : 0;
     const formatter = (p) => tip(`${d.cats[p.value[0]].label}${one ? '' : `, ${list[p.value[1]].label}`}`, [[m.name, show(p.value[2], unit)]]);
     if (t.type === 'bars3d') return { ...base, tooltip: { ...base.tooltip, formatter }, visualMap: { show: false, dimension: 2, min: low, max: top, inRange: { color: P === PAINT.light || P.ramp === PAINT.light.ramp ? P.ramp.slice(1) : P.ramp.slice(1) } },
       ...space(t, o, { x: { type: 'category', name: '', data: d.cats.map((c) => c.label) }, y: { type: 'category', name: '', data: list.map((s) => s.label) }, z: { type: 'value', name: unit ? m.name + ' %' : m.name, min: 0, max: unit ? 100 : null } }),
@@ -281,30 +322,30 @@ function draw(t, o) {
     const few = cells.length <= 110 && !o.narrow;
     return { ...base, animationDelay: 0, grid: { ...grid(8), bottom: 44 }, tooltip: { ...base.tooltip, formatter }, visualMap: { min: low, max: top, calculable: false, orient: 'horizontal', left: 'center', bottom: 0, itemWidth: 12, itemHeight: 130, text: [`${top}${unit}`, `${low}${unit}`], textStyle: text, inRange: { color: P.ramp } },
       xAxis: { type: 'category', data: d.cats.map((c) => c.label), axisLabel: { ...text, hideOverlap: true }, axisLine: { show: false }, axisTick: { show: false } }, yAxis: { type: 'category', inverse: true, data: list.map((s) => s.label), axisLabel: { ...text, color: P.ink }, axisLine: { show: false }, axisTick: { show: false } },
-      series: [{ type: 'heatmap', animation: false, data: cells.map((c) => ({ ...c, itemStyle: { opacity: faded(t.by, c.key) }, label: { color: (c.value[2] - low) / (top - low || 1) > 0.45 === (P.ramp === PAINT.light.ramp) ? '#fff' : P.ramp === PAINT.light.ramp ? '#14203a' : '#0b1326' } })), itemStyle: { borderColor: P.surface, borderWidth: 2, borderRadius: 5 }, label: { show: few, fontFamily: FONT, fontSize: 11, formatter: (p) => (few && p.value[2] ? Math.round(p.value[2]) : '') }, emphasis: { itemStyle: { borderColor: P.ink } } }] };
+      series: [{ type: 'heatmap', animation: false, data: cells.map((c) => ({ ...c, itemStyle: { opacity: faded(t.by, c.key) }, label: { color: (c.value[2] - low) / (top - low || 1) > 0.45 === (P.ramp === PAINT.light.ramp) ? '#fff' : P.ramp === PAINT.light.ramp ? '#14203a' : '#0b1326' } })), itemStyle: { borderColor: P.surface, borderWidth: 2, borderRadius: 5 }, label: { show: few, fontFamily: FONT, fontSize: 11, formatter: (p) => (few && (p.value[2] || unit) ? Math.round(p.value[2]) : '') }, emphasis: { itemStyle: { borderColor: P.ink } } }] };
   }
   // Bars, columns, lines and areas.
   const flat = t.type === 'bar', lines = t.type === 'line' || t.type === 'area', stack = m.adds && !one && t.type !== 'line';
   const catAxis = { type: 'category', data: d.cats.map((c) => c.label), inverse: flat, boundaryGap: !lines, axisLabel: { ...text, color: P.ink, rotate: !flat && d.cats.length > (o.narrow ? 5 : 9) ? 38 : 0, width: flat ? 170 : undefined, overflow: 'truncate' }, axisLine: { lineStyle: { color: P.line } }, axisTick: { show: false } };
-  const numAxis = amount(unit);
+  const numAxis = amount(unit, m.max ? { max: m.max } : {});
   const labels = one && d.cats.length <= 16;
   return { ...base, legend: one ? undefined : legend, grid: { ...grid(one ? 22 : 36), right: flat || t.m === 'turnout' || t.m === 'attendance' ? 46 : 22 }, xAxis: flat ? numAxis : catAxis, yAxis: flat ? catAxis : numAxis,
-    tooltip: { ...base.tooltip, trigger: 'axis', axisPointer: { type: lines ? 'line' : 'shadow', lineStyle: { color: P.muted }, shadowStyle: { color: P.line } }, formatter: (ps) => tip(d.cats[ps[0].dataIndex].full, ps.map((p) => [p.seriesName, show(p.value, unit)])) },
+    tooltip: { ...base.tooltip, trigger: 'axis', axisPointer: { type: lines ? 'line' : 'shadow', lineStyle: { color: P.muted }, shadowStyle: { color: P.line } }, formatter: (ps) => tip(d.cats[ps[0].dataIndex].full, ps.map((p) => [p.seriesName, show(p.value, unit, dp)])) },
     series: d.series.map((s, i) => { const color = paint(s, i); return lines
       ? { type: 'line', name: s.label, connectNulls: false, smooth: 0.25, symbol: 'circle', symbolSize: 9, stack: stack ? 'all' : undefined, lineStyle: { width: 2.5, color }, itemStyle: { color, borderColor: P.surface, borderWidth: 2 }, areaStyle: t.type === 'area' ? { opacity: stack ? 0.55 : 1, color: stack ? color : { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: tint(color, one ? 0.42 : 0.2) }, { offset: 1, color: tint(color, 0.02) }] } } : undefined,
-        data: s.v.map((v, x) => ({ value: r1(v), key: d.cats[x].k, itemStyle: { opacity: faded(t.by, d.cats[x].k) } })), label: { show: labels, position: 'top', color: P.ink, fontFamily: FONT, formatter: (p) => show(p.value, unit) }, markLine: i === 0 && ['turnout', 'attendance'].includes(t.m) ? cut('y', D.limits.attendance, `${D.limits.attendance}%`) : undefined }
+        data: s.v.map((v, x) => ({ value: rd(v, dp), key: d.cats[x].k, itemStyle: { opacity: faded(t.by, d.cats[x].k) } })), label: { show: labels, position: 'top', color: P.ink, fontFamily: FONT, formatter: (p) => show(p.value, unit, dp) }, markLine: i === 0 && ['turnout', 'attendance'].includes(t.m) ? cut('y', D.limits.attendance, `${D.limits.attendance}%`) : undefined }
       : { type: 'bar', name: s.label, stack: stack ? 'all' : undefined, barMaxWidth: 34, barCategoryGap: '32%',
-        data: s.v.map((v, x) => ({ value: r1(v), key: d.cats[x].k, itemStyle: { opacity: faded(t.by, d.cats[x].k) } })),
+        data: s.v.map((v, x) => ({ value: rd(v, dp), key: d.cats[x].k, itemStyle: { opacity: faded(t.by, d.cats[x].k) } })),
         itemStyle: { color: t.by === 'grade' && one ? undefined : color, borderColor: P.surface, borderWidth: stack ? 1 : 0, borderRadius: stack ? 2 : flat ? [0, 6, 6, 0] : [6, 6, 0, 0] }, emphasis: { itemStyle: { shadowBlur: 14, shadowColor: tint(P.series[0], 0.5) } },
         ...(t.by === 'grade' && one ? { colorBy: 'data', color: d.cats.map((c) => P.grade[D.grades.findIndex((g) => g[1] === c.k)]) } : {}),
-        label: { show: labels, position: flat ? 'right' : 'top', color: P.ink, fontFamily: FONT, fontWeight: 600, formatter: (p) => show(p.value, unit) },
+        label: { show: labels, position: flat ? 'right' : 'top', color: P.ink, fontFamily: FONT, fontWeight: 600, formatter: (p) => show(p.value, unit, dp) },
         markLine: i === 0 && ['turnout', 'attendance'].includes(t.m) ? cut(flat ? 'x' : 'y', D.limits.attendance, `${D.limits.attendance}%`) : undefined }; }) };
 }
 const faded = (dim, k) => (!S.f[dim]?.length || S.f[dim].includes(k) ? 1 : 0.24);
 // The 3D box: axes, light and camera.
 function space(t, o, ax) {
   const { P } = o, a = (x) => ({ ...x, nameTextStyle: { color: P.muted, fontFamily: FONT, fontSize: 12 }, nameGap: 24, axisLabel: { color: P.ink, fontFamily: FONT, fontSize: 11, margin: 10, interval: 0 }, axisLine: { lineStyle: { color: P.muted, opacity: 0.5 } }, splitLine: { lineStyle: { color: P.muted, opacity: 0.18 } }, splitArea: { show: false }, axisPointer: { lineStyle: { color: P.ink } } });
-  return { xAxis3D: a(ax.x), yAxis3D: a(ax.y), zAxis3D: a(ax.z), grid3D: { boxWidth: t.wide ? 170 : 115, boxDepth: 85, boxHeight: 62, top: 0, environment: 'none', viewControl: { autoRotate: Boolean(o.motion && spin), autoRotateSpeed: 7, autoRotateAfterStill: 6, distance: o.narrow ? 235 : t.wide ? 200 : 196, center: [0, -9, 0], minDistance: 110, maxDistance: 420, alpha: 24, beta: 32, animation: o.motion },
+  return { xAxis3D: a(ax.x), yAxis3D: a(ax.y), zAxis3D: a(ax.z), grid3D: { boxWidth: t.wide ? 170 : 115, boxDepth: 85, boxHeight: 62, top: 0, environment: 'none', viewControl: { autoRotate: Boolean(o.motion && spin), autoRotateSpeed: 7, autoRotateAfterStill: 6, distance: o.narrow ? 235 : t.wide ? 222 : 206, center: [0, -9, 0], minDistance: 110, maxDistance: 420, alpha: 24, beta: 32, animation: o.motion },
     light: { main: { intensity: 1.15, shadow: true, shadowQuality: 'medium', alpha: 42, beta: 28 }, ambient: { intensity: 0.45 } } } };
 }
 
@@ -314,9 +355,30 @@ const KPIS = [
   { m: 'students', label: 'Students' }, { m: 'average', label: 'Average total' }, { m: 'pass', label: 'Pass rate' }, { m: 'attendance', label: 'Attendance', low: () => D.limits.attendance },
   { m: 'risk', label: 'At risk', flag: true }, { m: 'waiting', label: 'To be marked' },
 ];
-const kpi = ({ m }) => { const x = MEASURES[m]; return { v: x.of(filtered(x.on)), all: x.of(FACTS[x.on]), unit: x.unit || '' }; };
+const kpi = ({ m, fixed, dp }) => { if (fixed) return { v: fixed(), all: fixed(), unit: '', dp }; const x = MEASURES[m]; return { dp: x.dp, v: x.of(filtered(x.on)), all: x.of(FACTS[x.on]), unit: x.unit || '' }; };
+
+// What a student should notice about their own record.
+function myFindings() {
+  const out = [], L = D.limits, by = DIMS.course.order(), code = (c) => D.courses[c].code;
+  const res = filtered('result').filter((r) => r.t !== null).sort((a, b) => b.t - a.t);
+  if (res.length > 1) out.push(`Your best total is in ${code(res[0].c)}, ${show(res[0].t, '%')}. Your lowest is in ${code(res.at(-1).c)}, ${show(res.at(-1).t, '%')}.`);
+  for (const r of res.filter((x) => x.t < L.pass)) out.push(`Your total in ${code(r.c)} is below the ${L.pass}% pass mark so far.`);
+  // Every class of the course counts here, whatever week or day is chosen.
+  const met = FACTS.class.filter((m) => !S.f.course?.length || S.f.course.includes(m.c));
+  for (const c of by) {
+    const ms = met.filter((m) => m.c === c), came = sum(ms.map((m) => m.n)), p = L.attendance / 100;
+    if (!ms.length || came / ms.length >= p) continue;
+    const n = Math.ceil((p * ms.length - came) / (1 - p));
+    out.push(`You attended ${came} of ${ms.length} classes in ${code(c)}. Attend the next ${n === 1 ? 'one' : `${n} in a row`} to reach ${L.attendance}%.`);
+  }
+  if (met.length && !out.some((x) => x.startsWith('You attended'))) out.push(`Your attendance is ${L.attendance}% or more in every course shown.`);
+  const w = MEASURES.waiting.of(filtered('mark'));
+  if (w) out.push(`${w} piece${w === 1 ? '' : 's'} of work you handed in ${w === 1 ? 'has' : 'have'} no result yet.`);
+  return out;
+}
 
 function findings() {
+  if (D.mine) return myFindings();
   const out = [], rs = filtered('result'), L = D.limits;
   const by = DIMS.course.order().map((c) => ({ c, v: MEASURES.average.of(rs.filter((r) => r.c === c)) })).filter((x) => x.v !== null).sort((a, b) => a.v - b.v);
   if (by.length > 1) out.push([`${D.courses[by[0].c].code} has the lowest average, ${show(by[0].v, '%')}. ${D.courses[by.at(-1).c].code} has the highest, ${show(by.at(-1).v, '%')}.`]);
@@ -342,7 +404,7 @@ const glyph = (k) => safe(`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="
 function shell() {
   root.innerHTML = h`<div class="ins-top"><div class="ins-pages" role="tablist" aria-label="Dashboard pages">${PAGES.map(([k, l]) => h`<button type="button" role="tab" id="pg-${k}" data-page="${k}" aria-controls="ins-body">${l}</button>`)}</div>
     <div class="ins-tools"><details class="pop" id="views"><summary class="tool">Saved views</summary><div class="pop-in"></div></details><button type="button" class="tool" data-do="full">${glyph('full')}Full screen</button><button type="button" class="tool main" data-do="export">${glyph('save')}Export</button></div></div>
-    <div class="ins-slicers" role="group" aria-label="Filters">${SLICERS.filter((k) => DIMS[k].order().length > 1).map((k) => h`<details class="pop slicer" data-dim="${k}"><summary><span>${DIMS[k].name}</span></summary><div class="pop-in"></div></details>`)}<button type="button" class="link" data-do="clear" hidden>Clear filters</button></div>
+    <div class="ins-slicers" role="group" aria-label="Filters">${SLICERS.filter((k) => (!D.mine || k !== 'standing') && DIMS[k].order().length > 1).map((k) => h`<details class="pop slicer" data-dim="${k}"><summary><span>${DIMS[k].name}</span></summary><div class="pop-in"></div></details>`)}<button type="button" class="link" data-do="clear" hidden>Clear filters</button></div>
     <div class="ins-chips" aria-live="polite"></div>
     <div class="ins-kpis">${KPIS.map((k) => h`<button type="button" class="kpi" data-kpi="${k.m}" ${k.flag ? '' : safe('tabindex="-1" disabled')}><span>${k.label}</span><b></b><small></small></button>`)}</div>
     <section class="ins-says" aria-labelledby="says-h"><h2 id="says-h">What the figures say</h2><ul></ul></section>
@@ -391,7 +453,7 @@ async function drawTile(id) {
   const data = rowsOf(id);
   if (t.type === 'table' || !data.rows.length) {
     now.chart?.dispose(); live.set(id, { type: 'table' });
-    box.innerHTML = (data.rows.length ? h`<div class="scroll" tabindex="0" role="region" aria-label="${t.title}"><table><thead><tr>${data.columns.map((c) => h`<th>${c}</th>`)}</tr></thead><tbody>${data.rows.slice(0, 500).map((r) => h`<tr>${r.map((v) => h`<td>${typeof v === 'number' ? show(v) : v ?? '–'}</td>`)}</tr>`)}</tbody></table></div>` : h`<p class="none">Nothing to show for these filters.</p>`).s;
+    box.innerHTML = (data.rows.length ? h`<div class="scroll" tabindex="0" role="region" aria-label="${t.title}"><table><thead><tr>${data.columns.map((c) => h`<th>${c}</th>`)}</tr></thead><tbody>${data.rows.slice(0, 500).map((r) => h`<tr>${r.map((v) => h`<td>${typeof v === 'number' ? v.toLocaleString('en-GB') : v ?? '–'}</td>`)}</tr>`)}</tbody></table></div>` : h`<p class="none">Nothing to show for these filters.</p>`).s;
     return;
   }
   if (is3d(t.type)) await need3d();
@@ -428,11 +490,11 @@ function numbers() {
     const el = $(`[data-kpi="${k.m}"]`), x = kpi(k), b = $('b', el), from = last[k.m] ?? 0, to = x.v;
     last[k.m] = to;
     el.classList.toggle('bad', Boolean((k.flag && to) || (k.low && to !== null && to < k.low())));
-    $('small', el).textContent = active().length && x.v !== x.all ? `${show(x.all, x.unit)} without filters` : k.flag ? 'press to filter' : '';
-    if (still || to === null) { b.textContent = show(to, x.unit); continue; }
+    $('small', el).textContent = active().length && x.v !== x.all ? `${show(x.all, x.unit, x.dp)} without filters` : k.flag ? 'press to filter' : '';
+    if (still || to === null) { b.textContent = show(to, x.unit, x.dp); continue; }
     const start = performance.now(), whole = Number.isInteger(to);
-    const step = (now) => { if (last[k.m] !== to) return; const q = Math.min(1, (now - start) / 700), v = from + (to - from) * (1 - (1 - q) ** 3); b.textContent = show(q === 1 ? to : whole ? Math.round(v) : v, x.unit); if (q < 1) requestAnimationFrame(step); };
-    b.textContent = show(to, x.unit); requestAnimationFrame(step);
+    const step = (now) => { if (last[k.m] !== to) return; const q = Math.min(1, (now - start) / 700), v = from + (to - from) * (1 - (1 - q) ** 3); b.textContent = show(q === 1 ? to : whole ? Math.round(v) : v, x.unit, x.dp); if (q < 1) requestAnimationFrame(step); };
+    b.textContent = show(to, x.unit, x.dp); requestAnimationFrame(step);
   }
 }
 
@@ -468,7 +530,7 @@ function student(s) {
 
 function savedViews() {
   $('#views .pop-in').innerHTML = h`${views().map((v, i) => h`<div class="view"><button type="button" class="link" data-view="${i}">${v.name}</button><button type="button" class="link" data-forget="${i}" aria-label="Delete ${v.name}">×</button></div>`)}
-    <form data-saveview><label>Save this page and its filters as<input name="name" maxlength="40" required placeholder="Level 300, at risk"></label><button class="tool main">Save</button></form><button type="button" class="link" data-do="copy">Copy a link to this view</button><p class="muted small">Views are kept on this device. A link only works for people who may see these reports.</p>`.s;
+    <form data-saveview><label>Save this page and its filters as<input name="name" maxlength="40" required placeholder="Level 300, at risk"></label><button class="tool main">Save</button></form><button type="button" class="link" data-do="copy">Copy a link to this view</button><p class="muted small">Views are kept on this device. ${D.mine ? 'A link opens your own figures: anyone else who opens it sees theirs.' : 'A link only works for people who may see these reports.'}</p>`.s;
 }
 
 // ---------------------------------------------------------------- files: pictures, PDF, Excel, CSV
@@ -492,7 +554,7 @@ function exportDialog(what, id) {
     <fieldset><legend>File</legend><div class="opts">${radio('format', [['png', 'PNG', 'Sharp picture'], ['jpeg', 'JPEG', 'Smaller picture'], ['pdf', 'PDF', 'To print or send'], ['xlsx', 'Excel', 'The figures'], ['csv', 'CSV', 'The figures, plain']], 'png')}</div></fieldset>
     <fieldset data-for="picture"><legend>Look</legend><div class="opts">${radio('look', [['screen', 'As on screen', 'Your colours'], ['light', 'White', 'Best for print'], ['dark', 'Dark', 'For slides']], 'screen')}</div>
       <label class="tick"><input type="checkbox" name="top" ${what === 'one' ? '' : safe('checked')}> Include the headline numbers</label></fieldset>
-    <fieldset data-for="figures" hidden><legend>Privacy</legend><label class="tick"><input type="checkbox" name="names"> Include student names and matric numbers</label></fieldset>
+    ${D.mine ? '' : h`<fieldset data-for="figures" hidden><legend>Privacy</legend><label class="tick"><input type="checkbox" name="names"> Include student names and matric numbers</label></fieldset>`}
     <p class="ex-note" role="status"></p><div class="row"><button type="button" class="tool" data-do="close">Cancel</button><button type="button" class="tool main" data-do="go">Download</button></div></form>`.s;
   box.showModal();
 }
@@ -502,17 +564,17 @@ const filterLine = () => active().map(([k, v]) => `${DIMS[k].name}: ${v.map(DIMS
 
 function save(blob, ext) {
   const a = document.createElement('a'), url = URL.createObjectURL(blob);
-  a.href = url; a.download = `${D.slug}-reports-${new Date().toISOString().slice(0, 10)}.${ext}`;
+  a.href = url; a.download = `${D.slug}-${D.mine ? 'my-progress' : 'reports'}-${new Date().toISOString().slice(0, 10)}.${ext}`;
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
 async function runExport(f, id) {
   const what = f.get('what'), format = f.get('format'), list = ids(what, id);
-  const title = `${D.account}: reports`, subtitle = [D.semester, filterLine() && `Filtered by ${filterLine()}`, new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })].filter(Boolean).join(' · ');
+  const title = D.mine ? `${D.students[0][0]}: my progress` : `${D.account}: reports`, subtitle = [D.mine && `${D.account}${D.students[0][1] ? `, ${D.students[0][1]}` : ''}`, D.semester, filterLine() && `Filtered by ${filterLine()}`, new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })].filter(Boolean).join(' · ');
   if (format === 'xlsx' || format === 'csv') {
     const names = f.get('names') === 'on';
-    const sheets = [{ name: 'Headline numbers', columns: ['Measure', 'Value'], rows: KPIS.map((k) => { const x = kpi(k); return [`${k.label}${x.unit ? ' %' : ''}`, r1(x.v)]; }) }, ...list.map((t) => ({ name: spec(t).title, ...rowsOf(t, names) }))];
+    const sheets = [{ name: 'Headline numbers', columns: ['Measure', 'Value'], rows: KPIS.map((k) => { const x = kpi(k); return [`${k.label}${x.unit ? ' %' : ''}`, rd(x.v, x.dp)]; }) }, ...list.map((t) => ({ name: spec(t).title, ...rowsOf(t, names) }))];
     const out = fileBytes(format, { title, subtitle, sheets: what === 'one' ? sheets.slice(1) : sheets });
     return save(new Blob([out.body], { type: out.type }), format);
   }
@@ -582,7 +644,7 @@ function compose(sheets, { p, title, subtitle, top, paged }) {
     g.fillStyle = bg || (p === P ? css('--bg') : '#0c1122'); g.fillRect(0, 0, width, hgt);
     if (n === 0) {
       write(title, EDGE, 62, 32, p.ink, 750); write(subtitle, EDGE, 92, 16, p.muted);
-      if (top) { const kw = (width - 2 * EDGE - 5 * 14) / 6; KPIS.forEach((q, i) => { const x = EDGE + i * (kw + 14), v = kpi(q); card(x, 116, kw, 98); write(q.label, x + 18, 146, 15, p.muted, 500, kw - 30); write(show(v.v, v.unit), x + 18, 190, 34, p.ink, 800); }); }
+      if (top) { const kw = (width - 2 * EDGE - 5 * 14) / 6; KPIS.forEach((q, i) => { const x = EDGE + i * (kw + 14), v = kpi(q); card(x, 116, kw, 98); write(q.label, x + 18, 146, 15, p.muted, 500, kw - 30); write(show(v.v, v.unit, v.dp), x + 18, 190, 34, p.ink, 800); }); }
     } else write(`${title}, page ${n + 1} of ${sheets.length}`, EDGE, 38, 15, p.muted);
     for (const { r, y: yy } of s) r.reduce((x, f) => {
       const { w } = f;
@@ -592,7 +654,7 @@ function compose(sheets, { p, title, subtitle, top, paged }) {
       else {
         const cw = (w - 2 * PAD) / f.data.columns.length, fit = Math.floor((f.h - HEAD - 60) / 25), more = f.data.rows.length - fit;
         f.data.columns.forEach((q, i) => write(q, x + PAD + i * cw, yy + HEAD + 14, 13, p.muted, 700, cw - 8));
-        f.data.rows.slice(0, fit).forEach((q, j) => q.forEach((v, i) => write(typeof v === 'number' ? show(v) : v ?? '–', x + PAD + i * cw, yy + HEAD + 40 + j * 25, 14, p.ink, 400, cw - 8)));
+        f.data.rows.slice(0, fit).forEach((q, j) => q.forEach((v, i) => write(typeof v === 'number' ? v.toLocaleString('en-GB') : v ?? '–', x + PAD + i * cw, yy + HEAD + 40 + j * 25, 14, p.ink, 400, cw - 8)));
         if (more > 0) write(`and ${more} more rows: export as Excel or CSV for all of them`, x + PAD, yy + f.h - 14, 13, p.muted);
       }
       return x + w + GAP;
@@ -642,7 +704,7 @@ function listen() {
       if (!fits(S.build.m, S.build.by)) S.build.by = 'course';
       if (S.build.split && (!fits(S.build.m, S.build.split) || S.build.split === S.build.by)) S.build.split = '';
       const name = d.build; $('.ins-build').outerHTML = builder().s; $(`[data-build="${name}"]`).focus(); refresh();
-    } else if (t.name === 'format') { const figures = ['xlsx', 'csv'].includes(t.value); $('[data-for=picture]').hidden = figures; $('[data-for=figures]').hidden = !figures; }
+    } else if (t.name === 'format') { const figures = ['xlsx', 'csv'].includes(t.value); for (const x of $$('[data-for]')) x.hidden = (x.dataset.for === 'figures') !== figures; }
   });
   root.addEventListener('submit', (e) => { if (!e.target.matches('[data-saveview]')) return; e.preventDefault(); const name = new FormData(e.target).get('name').trim(); if (!name) return; try { localStorage.setItem(store, JSON.stringify([...views().filter((v) => v.name !== name), { name, state: pack() }].slice(-20))); } catch { /* storage is off */ } savedViews(); });
   root.addEventListener('keydown', (e) => {
@@ -663,10 +725,10 @@ function listen() {
 
 (async () => {
   const q = new URLSearchParams(root.dataset.src.slice(1));
-  const res = await fetch('?data=1', { headers: { accept: 'application/json' } });
+  const res = await fetch(`?data=1${q.has('mine') ? '&mine=1' : ''}`, { headers: { accept: 'application/json' } });
   if (!res.ok) throw new Error(`figures: ${res.status}`);
   prepare(await res.json());
-  if (!D.courses.length) { root.innerHTML = '<p class="muted">There are no courses to report on yet.</p>'; return; }
+  if (!D.courses.length) { root.innerHTML = '<p class="muted">There are no courses to report on yet.</p>'; if (D.mine) root.hidden = true; return; }
   S = unpack(decodeURIComponent(location.hash.slice(1)) || '[]');
   const only = D.courses.findIndex((c) => c.id === Number(q.get('pick')));
   if (only >= 0 && !location.hash) S.f.course = [only];
