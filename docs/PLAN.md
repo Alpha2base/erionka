@@ -17,5 +17,6 @@ Each session builds one small module with its tests first. Read this file and [H
 
 - Every academic record carries `account_id`; every query filters on it. Tests check one account cannot reach another.
 - Every page stays within 50 database queries (the free plan's limit per request); a test checks the demo pages.
+- A page reads only its own student's or department's rows. After changing a query, run the load test (`docs/CAPACITY.md`) at two sizes: the figures should match.
 - Never hard-code the site's own address.
 - Student data never goes into this public repository.
