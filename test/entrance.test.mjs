@@ -100,3 +100,18 @@ test('colour themes: at least five, chosen once and kept', async () => {
   assert.match((await req('/demo', { cookie: 'palette=nope' })).text, /<html lang="en">/);
   assert.match((await req('/theme', { method: 'POST', form: { palette: 'ocean', next: '//evil.example' } })).location, /^\/me$/);
 });
+
+test('backgrounds: 3 dark and 7 light, chosen separately from the accent colour', async () => {
+  const { req } = setup();
+  const page = await req('/theme');
+  const dark = page.text.split('<h3>Dark</h3>')[1].split('<h3>Light</h3>')[0];
+  const light = page.text.split('<h3>Light</h3>')[1].split('<h2>')[0];
+  assert.equal((dark.match(/name="bg" value="/g) || []).length, 3);
+  assert.equal((light.match(/name="bg" value="/g) || []).length, 7);
+  const r = await req('/theme', { method: 'POST', form: { bg: 'midnight', next: '/demo' } });
+  assert.match(r.cookie, /^bg=midnight; Path=\//);
+  assert.match((await req('/demo', { cookie: 'bg=midnight; palette=forest' })).text, /<html lang="en" data-palette="forest" data-bg="midnight" data-mode="dark">/);
+  assert.match((await req('/demo', { cookie: 'bg=paper' })).text, /<html lang="en" data-bg="paper" data-mode="light">/);
+  // A light background keeps the light accent even when the phone is in dark mode.
+  assert.match(page.text, /html\[data-palette=forest\]\[data-mode=light\]\{--accent:#047857/);
+});
