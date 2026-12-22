@@ -12,14 +12,50 @@ export const PALETTES = {
 };
 export const DEFAULT_PALETTE = 'indigo';
 
-const rgba = (hex, a) => `rgba(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(',')},${a})`;
+// Backgrounds: 3 dark and 7 light. Each sets the page colour, cards, text and two background glows.
+// "auto" (the default) follows the device's light or dark setting.
+const D = (name, bg, card, solid, ink, muted, g3, g4) => ({ mode: 'dark', name, bg, card, solid, ink, muted, g3, g4 });
+const L = (name, bg, card, solid, ink, muted, g3, g4) => ({ mode: 'light', name, bg, card, solid, ink, muted, g3, g4 });
+export const BACKGROUNDS = {
+  midnight: D('Midnight', '#0a0f24', 'rgba(22,29,62,.72)', '#141b3d', '#e9ecff', '#9aa3c7', '#2b3a8f', '#5b2a86'),
+  charcoal: D('Charcoal', '#121316', 'rgba(32,34,40,.78)', '#1d1f24', '#ececf1', '#a1a4ae', '#2f3540', '#3b3346'),
+  abyss: D('Deep sea', '#04161a', 'rgba(10,40,46,.74)', '#0b2a30', '#e3fbf8', '#8fb8b4', '#0f5257', '#173f6b'),
+  cloud: L('Cloud', '#eef1f8', 'rgba(255,255,255,.78)', '#ffffff', '#101a2b', '#5b6678', '#7ff0e0', '#ffc2e0'),
+  paper: L('Paper', '#f7f3ea', 'rgba(255,253,247,.82)', '#fffdf7', '#2a2319', '#6f6455', '#f3d9a4', '#e9c7b5'),
+  mint: L('Mint', '#ecf8f2', 'rgba(255,255,255,.8)', '#ffffff', '#0f2a20', '#4f6b60', '#a7f3d0', '#bae6fd'),
+  sky: L('Sky', '#eaf4fd', 'rgba(255,255,255,.8)', '#ffffff', '#0d2238', '#52667c', '#bae6fd', '#c7d2fe'),
+  blush: L('Blush', '#fbeff3', 'rgba(255,255,255,.8)', '#ffffff', '#2d1420', '#74586a', '#fbcfe8', '#fde68a'),
+  sand: L('Sand', '#f6efe4', 'rgba(255,252,246,.82)', '#fffcf6', '#2b2118', '#75644f', '#fcd9a8', '#d9f99d'),
+  lavender: L('Lavender', '#f2effb', 'rgba(255,255,255,.8)', '#ffffff', '#1d1838', '#625b80', '#ddd6fe', '#a5f3fc'),
+};
+export const DEFAULT_BACKGROUND = 'auto';
 
-// CSS for every palette except the default, which is the base stylesheet.
-export const PALETTE_CSS = Object.entries(PALETTES).filter(([k]) => k !== DEFAULT_PALETTE).map(([k, p]) =>
-  `html[data-palette=${k}]{--accent:${p.a};--accent2:${p.b};--deep:${p.deep};--glow:${rgba(p.a, 0.35)};--g1:${p.g1};--g2:${p.g2}}`
-  + `@media (prefers-color-scheme:dark){html[data-palette=${k}]{--accent:${p.da};--accent2:${p.db};--glow:${rgba(p.da, 0.4)}}}`).join('\n');
+const rgba = (hex, a) => `rgba(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(',')},${a})`;
+const DARK_SHADOW = '--shadow:0 1px 0 rgba(255,255,255,.06) inset,0 12px 30px -12px rgba(0,0,0,.6);--lift:0 1px 0 rgba(255,255,255,.08) inset,0 26px 60px -20px rgba(0,0,0,.75),0 0 0 1px rgba(124,140,255,.25);--line:rgba(255,255,255,.1);--good:#3ddc97;--bad:#ff6b7d;--warn:#f5b84a';
+const LIGHT_SHADOW = '--shadow:0 1px 0 rgba(255,255,255,.9) inset,0 10px 30px -12px rgba(16,26,43,.25),0 2px 6px -2px rgba(16,26,43,.08);--lift:0 1px 0 rgba(255,255,255,.9) inset,0 24px 50px -18px rgba(40,50,120,.4),0 6px 14px -6px rgba(16,26,43,.15);--line:rgba(16,26,43,.1);--good:#14915a;--bad:#d92d3a;--warn:#9a6700';
+
+// Accent colours follow the background chosen (light or dark), or the device when the background is "auto".
+const accentVars = (p, dark) => (dark ? `--accent:${p.da};--accent2:${p.db};--glow:${rgba(p.da, 0.4)}` : `--accent:${p.a};--accent2:${p.b};--glow:${rgba(p.a, 0.35)}`);
+export const PALETTE_CSS = [
+  ...Object.entries(BACKGROUNDS).map(([k, b]) => `html[data-bg=${k}]{color-scheme:${b.mode};--bg:${b.bg};--card:${b.card};--solid:${b.solid};--ink:${b.ink};--muted:${b.muted};--g3:${b.g3};--g4:${b.g4};${b.mode === 'dark' ? DARK_SHADOW : LIGHT_SHADOW}}`),
+  'html[data-mode=dark] body::before{opacity:.35}html[data-mode=dark] body::after{opacity:.3}html[data-mode=light] body::before{opacity:.55}html[data-mode=light] body::after{opacity:.4}',
+  ...Object.entries(PALETTES).map(([k, p]) => {
+    const sel = k === DEFAULT_PALETTE ? 'html' : `html[data-palette=${k}]`;
+    return (k === DEFAULT_PALETTE ? '' : `${sel}{${accentVars(p, false)};--deep:${p.deep};--g1:${p.g1};--g2:${p.g2}}@media (prefers-color-scheme:dark){${sel}{${accentVars(p, true)}}}`)
+      + `${sel}[data-mode=light]{${accentVars(p, false)}}${sel}[data-mode=dark]{${accentVars(p, true)}}`;
+  }),
+].join('\n');
 
 export function paletteFrom(request) {
   const m = /(?:^|;\s*)palette=([a-z]+)/.exec(request.headers.get('cookie') || '');
   return m && PALETTES[m[1]] ? m[1] : DEFAULT_PALETTE;
+}
+export function backgroundFrom(request) {
+  const m = /(?:^|;\s*)bg=([a-z]+)/.exec(request.headers.get('cookie') || '');
+  return m && BACKGROUNDS[m[1]] ? m[1] : DEFAULT_BACKGROUND;
+}
+// The attributes put on <html> for the chosen palette and background.
+export function themeAttrs(request) {
+  const p = paletteFrom(request), b = backgroundFrom(request);
+  return `${p !== DEFAULT_PALETTE ? ` data-palette="${p}"` : ''}${b !== DEFAULT_BACKGROUND ? ` data-bg="${b}" data-mode="${BACKGROUNDS[b].mode}"` : ''}`;
 }

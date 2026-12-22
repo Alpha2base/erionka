@@ -13,8 +13,8 @@ const CSS = `
 *{box-sizing:border-box}html{color-scheme:light dark}body{margin:0;min-height:100vh;font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink);background:var(--bg);overflow-x:hidden}
 body::before,body::after{content:"";position:fixed;z-index:-1;inset:-20vmax;pointer-events:none;filter:blur(60px);opacity:.55}
 body::before{background:radial-gradient(35vmax 30vmax at 15% 10%,var(--g1),transparent 60%),radial-gradient(30vmax 28vmax at 90% 20%,var(--g2),transparent 60%);animation:drift 26s ease-in-out infinite alternate}
-body::after{background:radial-gradient(30vmax 25vmax at 70% 95%,#7ff0e0,transparent 60%),radial-gradient(25vmax 22vmax at 5% 85%,#ffc2e0,transparent 60%);animation:drift 32s ease-in-out infinite alternate-reverse;opacity:.4}
-@media (prefers-color-scheme:dark){body::before{opacity:.35}body::after{opacity:.25}}
+body::after{background:radial-gradient(30vmax 25vmax at 70% 95%,var(--g3,#7ff0e0),transparent 60%),radial-gradient(25vmax 22vmax at 5% 85%,var(--g4,#ffc2e0),transparent 60%);animation:drift 32s ease-in-out infinite alternate-reverse;opacity:.4}
+@media (prefers-color-scheme:dark){:root{--g3:#2b3a8f;--g4:#5b2a86}body::before{opacity:.35}body::after{opacity:.25}}
 @keyframes drift{to{transform:translate3d(4vmax,-3vmax,0) rotate(8deg) scale(1.08)}}
 a{color:var(--accent);text-underline-offset:3px}
 header{position:sticky;top:0;z-index:20;display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:10px 18px;background:var(--card);backdrop-filter:blur(18px) saturate(1.6);-webkit-backdrop-filter:blur(18px) saturate(1.6);border-bottom:1px solid var(--line)}
@@ -147,7 +147,7 @@ h3{font-size:16px;margin:22px 0 8px}
 .cell.today{outline:2px solid var(--accent);outline-offset:-2px}.cell.today .n{color:#fff;background:linear-gradient(135deg,var(--accent),var(--accent2));border-radius:99px;width:26px;height:26px;display:grid;place-items:center;margin:-3px}
 .ev{display:inline-block;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;font-weight:600;padding:2px 7px;border-radius:7px;background:rgba(59,91,253,.12);color:var(--accent)}
 .ev small{font-weight:500;opacity:.8}.ev-key{background:rgba(139,92,246,.15);color:#7c3aed}.ev-course{background:rgba(16,185,129,.14);color:#047857}.ev-closure{background:rgba(239,68,68,.14);color:#b91c1c}
-@media (prefers-color-scheme:dark){.ev-key{color:#c4b5fd}.ev-course{color:#6ee7b7}.ev-closure{color:#fca5a5}}
+@media (prefers-color-scheme:dark){html:not([data-mode=light]) .ev-key{color:#c4b5fd}html:not([data-mode=light]) .ev-course{color:#6ee7b7}html:not([data-mode=light]) .ev-closure{color:#fca5a5}}html[data-mode=dark] .ev-key{color:#c4b5fd}html[data-mode=dark] .ev-course{color:#6ee7b7}html[data-mode=dark] .ev-closure{color:#fca5a5}
 .cell .more{font-size:11px;color:var(--muted)}.cell .cnt{margin-top:auto;font-size:11px;font-weight:650;color:var(--muted)}.cell .cnt::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--accent2);margin-right:5px}
 .legend{display:flex;gap:6px;flex-wrap:wrap;margin:14px 0}
 .week{display:grid;grid-template-columns:52px repeat(7,minmax(0,1fr));gap:6px;--rowh:24px}
@@ -221,6 +221,7 @@ table.marks input{width:100%;min-width:70px}table.marks input.mark{max-width:90p
 .theme-link svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round}.theme-link circle{fill:currentColor;stroke:none}header .theme-link+.who{margin-left:8px}
 .palettes .pal{min-height:150px}.pal .sw{height:44px;border-radius:12px;margin-bottom:8px;box-shadow:0 10px 20px -10px rgba(0,0,0,.4)}.pal .dots{display:flex;gap:5px;margin-bottom:6px}.pal .dots i{width:14px;height:14px;border-radius:50%;box-shadow:0 0 0 2px var(--solid)}
 .pal .tl{color:var(--ink);font-size:15px}.pal button{align-self:flex-start;margin-top:auto;font-size:13px;padding:6px 12px}.pal.on{outline:3px solid var(--accent);outline-offset:2px}.pal.on small{margin-top:auto;font-weight:700;color:var(--accent)}
+.bgsw{height:64px!important;display:grid;place-items:center;border:1px solid var(--line)}.bgsw i{font:700 14px/1 system-ui;font-style:normal;padding:6px 10px;border-radius:8px;box-shadow:0 4px 12px -4px rgba(0,0,0,.3)}
 fieldset.rolepick{border:0;padding:0;margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px}fieldset.rolepick legend{font-size:14px;color:var(--muted);margin-bottom:6px}
 .rolepick .tick{align-items:flex-start;padding:10px 12px}.rolepick .tick span{display:grid;gap:2px}.rolepick .tick small{color:var(--muted);font-size:12px}
 .join-form:not(:has(input[value=student]:checked)) .student-only{display:none}
