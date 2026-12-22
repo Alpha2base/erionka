@@ -9,7 +9,7 @@ Paste this into a new Claude Code session, with the `Alpha2base/erionka` reposit
 - **Repo:** https://github.com/Alpha2base/erionka (AGPL-3.0). One Cloudflare Worker plus D1. Every push to `main` runs the tests, then deploys through GitHub Actions.
 - **Deploy is waiting on the owner.** The repository needs two secrets, `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. Until they are added, the deploy job skips with a warning. The first deploy creates the D1 database and fills in its id. See `docs/SETUP.md`.
 - **Google sign-in has never been tried live.** It needs `GOOGLE_CLIENT_ID` (a variable) and `GOOGLE_CLIENT_SECRET` (a secret), both set in the Cloudflare dashboard. The redirect URI is `https://<worker address>/auth/callback`.
-- **Tests:** `npm test` runs on Node 22 with no install. 49 tests run the Worker against node:sqlite through a D1 shim (`test/d1-shim.mjs`), which counts queries.
+- **Tests:** `npm test` runs on Node 22 after `npm ci --omit=dev`. The tests run the Worker against node:sqlite through a D1 shim (`test/d1-shim.mjs`), which counts queries. `test/authenticator.mjs` is a made-up phone that signs like a passkey.
 
 ## Code map
 
@@ -18,6 +18,7 @@ Paste this into a new Claude Code session, with the `Alpha2base/erionka` reposit
 | `src/index.js` | Router, security headers (CSP `script-src 'self'`), same-origin check on POSTs |
 | `src/auth.js` | Signed session cookie, Google OAuth, `signValue`/`readValue`, device cookie helpers, `personFromDevice` |
 | `src/qr.js` | Rotating QR: tokens, projector page, status JSON, phone approval, student scan → sign in → register → check in |
+| `src/passkey.js`, `public/checkin.js` | Passkeys: securing a phone (`/me/passkey`), signed check-ins (`challengeFor`, the same text on both sides), phone changes (`/a/<slug>/phones`). See docs/PASSKEYS.md |
 | `src/home.js` | Landing, `/me`, open account, join by code, typed-code check-in and offline queue API |
 | `src/account.js` | Account pages: overview, semester dates (HOD, admin, exam officer, course coordinator), courses with teaching teams, course page, one-save timetable (clash checks), people; `openCheckin` hands over to `openQr` |
 | `src/dashboard.js` | Account home: greeting, semester progress and role-based tiles with live counts |
@@ -37,7 +38,7 @@ Paste this into a new Claude Code session, with the `Alpha2base/erionka` reposit
 | `src/sheets.js` | Reading uploads without libraries: CSV (separator guessed) and .xlsx (unzipped with `DecompressionStream`), `rowsFromForm` (file or pasted text, 5 MB, 2000 rows), `mapColumns` (finds the headings row, accepts aliases) |
 | `src/site.js`, `src/privacy-draft.js` | Owner sign-in page (`/owner/login`), site details the owner edits (one JSON row, `site_details`, in settings), and the suggested platform privacy policy. Update the policy text when the code starts keeping something new |
 | `src/import.js` | Bulk import of students and courses (`/a/<slug>/import`, HOD/admin): templates, "Check only" (saves nothing, lists problem lines), then Import. Marks import is on each assessment's mark sheet (file or paste) |
-| `migrations/` | `0008_registration_records.sql` (semesters.reg_opens/reg_closes/min_units/max_units, course_programmes: C/E/O per programme), `0007_settings_moderation.sql` (accounts.country/timezone/privacy_notice, assessments.moderation*, people.notify_via/whatsapp, registrations.review/joined_at, notifications table), `0001_init.sql`, `0002_qr_devices.sql` (meetings.mode/secret, checkins.device, devices table), `0005_attendance_categories.sql` (checkins.method and marked_by, courses.category C/E/O), `0004_course_coordinator.sql` (roles table rebuilt to allow `course_coordinator`), `0003_teaching.sql` (course_staff, slot lecturer/date/seats, materials, assessments, questions, submissions, people.phone) | `0006_join_roles.sql` rebuilds join_requests so people can ask to join as student, lecturer, HOD or administrator (with approved_by). Lecturers approve students, HOD or admin approve lecturers, only an admin approves a new HOD or admin. Levels are typed (100 to 1000, in hundreds; `parseLevel` in util.js).
+| `migrations/` | `0009_passkeys.sql` (passkeys, phone_requests, checkin_nonces, checkins.passkey_id, accounts.passkey_mode, meetings.code_ok, courses.code_until/code_small), `0008_registration_records.sql` (semesters.reg_opens/reg_closes/min_units/max_units, course_programmes: C/E/O per programme), `0007_settings_moderation.sql` (accounts.country/timezone/privacy_notice, assessments.moderation*, people.notify_via/whatsapp, registrations.review/joined_at, notifications table), `0001_init.sql`, `0002_qr_devices.sql` (meetings.mode/secret, checkins.device, devices table), `0005_attendance_categories.sql` (checkins.method and marked_by, courses.category C/E/O), `0004_course_coordinator.sql` (roles table rebuilt to allow `course_coordinator`), `0003_teaching.sql` (course_staff, slot lecturer/date/seats, materials, assessments, questions, submissions, people.phone) | `0006_join_roles.sql` rebuilds join_requests so people can ask to join as student, lecturer, HOD or administrator (with approved_by). Lecturers approve students, HOD or admin approve lecturers, only an admin approves a new HOD or admin. Levels are typed (100 to 1000, in hundreds; `parseLevel` in util.js).
 
 ## How QR check-in works
 
@@ -60,9 +61,9 @@ Paste this into a new Claude Code session, with the `Alpha2base/erionka` reposit
 
 ## Known gaps (good next jobs, in order)
 
-1. **Typed-code fallback skips phone checks.** `/checkin` with the 6-character code does not apply the phone rules. Either apply `checkinWithDevice` there too, or let lecturers hide the code.
-2. **Phone management page.** Add a page where staff list and reset a student's phones outside a live class (today, approval only happens on the projector).
-3. **Lecturer chooses the duration.** Check-in currently stays open for a fixed 15 minutes.
+1. **Passkeys on real phones.** Tested only with Chromium's virtual authenticator. Try a low-end Android in Chrome, an iPhone in Safari and an Android with no screen lock, each online and in aeroplane mode, before any department moves to `required`.
+2. **Final domain.** Passkeys belong to the hostname. Settle it before many students secure a phone (docs/PASSKEYS.md).
+3. **Spot checks** for students who hand over both phone and PIN.
 4. **Real-device test.** Scan with an iPhone camera and an Android Google Lens, on a real projector, at the back of a 300-seat hall. Make the QR larger if needed. The code is version 4–5, about 37 modules.
 5. **Results approval.** Done: results are released only after moderation. Exams are moderated by the HOD (an administrator if there is no HOD); quizzes, CA and assignments by another member of the course's teaching team. Changing marks after approval needs moderation again. An exam-board sign-off for a whole semester's results is a possible next step.
 6. **File uploads.** Materials and assignment hand-ins are links (Google Drive). Real uploads need an R2 bucket.

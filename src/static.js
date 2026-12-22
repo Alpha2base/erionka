@@ -13,53 +13,78 @@ export const MANIFEST = JSON.stringify({
 
 export const ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3b5bfd"/><stop offset="1" stop-color="#8b5cf6"/></linearGradient></defs><rect width="64" height="64" rx="14" fill="url(#g)"/><text x="32" y="44" font-family="system-ui,sans-serif" font-size="34" font-weight="700" text-anchor="middle" fill="#fff">E</text></svg>`;
 
-// Network first; when offline, fall back to the last copy of the page (so /checkin opens without data).
+// Network first. With no connection, or a very slow one while checking in, /checkin and scanned QR codes open
+// /checkin/offline, which works without the network. Other pages fall back to their last copy (removed on sign-out).
 export const SERVICE_WORKER = `
-const CACHE = 'erionka-v4';
-self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['/checkin', '/app.js']).catch(() => {}))); self.skipWaiting(); });
-self.addEventListener('activate', (e) => { e.waitUntil(self.clients.claim()); });
+const CORE = 'erionka-core-v5', PAGES = 'erionka-pages';
+const FILES = ['/checkin/offline', '/app.js', '/checkin.js', '/vendor/simplewebauthn.js'];
+self.addEventListener('install', (e) => { e.waitUntil(caches.open(CORE).then((c) => c.addAll(FILES))); self.skipWaiting(); });
+self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CORE && k !== PAGES).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', (e) => {
-  const r = e.request;
-  if (r.method !== 'GET' || new URL(r.url).origin !== location.origin) return;
-  e.respondWith(fetch(r).then((res) => {
-    if (res.ok && (r.mode === 'navigate' || r.url.endsWith('/app.js'))) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(r, copy)); }
+  const r = e.request, u = new URL(r.url);
+  if (r.method !== 'GET' || u.origin !== location.origin) return;
+  const core = FILES.includes(u.pathname), checking = r.mode === 'navigate' && (u.pathname === '/checkin' || u.pathname.startsWith('/q/'));
+  const net = fetch(r).then((res) => {
+    if (res.ok && !res.redirected && (core || (r.mode === 'navigate' && !checking))) { const copy = res.clone(); caches.open(core ? CORE : PAGES).then((c) => c.put(r, copy)); }
     return res;
-  }).catch(() => caches.match(r).then((m) => m || caches.match('/checkin'))));
+  });
+  const offline = () => caches.match('/checkin/offline');
+  if (checking) {
+    const slow = new Promise((_, no) => setTimeout(() => no(new Error('slow')), 12000));
+    e.respondWith(Promise.race([net, slow]).catch(() => offline().then((m) => m || net)));
+  } else e.respondWith(net.catch((err) => caches.match(r).then((m) => m || (r.mode === 'navigate' ? offline() : null)).then((m) => { if (m) return m; throw err; })));
 });`;
 
 export const APP_JS = `
 (function () {
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(function () {});
-  var KEY = 'erionka-checkin-queue';
+  // Check-ins waiting for a connection. checkin.js adds to this queue; every page sends it.
+  var KEY = 'erionka-checkin-queue', busy = false, again = false;
   function load() { try { return JSON.parse(localStorage.getItem(KEY) || '[]'); } catch (e) { return []; } }
   function save(q) { localStorage.setItem(KEY, JSON.stringify(q)); }
   function note(msg) { var n = document.getElementById('queue-note'); if (n) n.textContent = msg; }
+  // Sends one check-in. Rejects when it did not get through (no network, timed out, server trouble).
+  function send(item) {
+    var stop = 'AbortController' in window ? new AbortController() : null;
+    var t = setTimeout(function () { if (stop) stop.abort(); }, 15000);
+    return fetch('/api/checkin', { method: 'POST', headers: { 'content-type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify(item), signal: stop ? stop.signal : undefined })
+      .then(function (r) { if (r.status >= 500 || r.status === 429) throw new Error('server'); return r.json().then(function (b) { return { status: r.status, body: b }; }); })
+      .then(function (x) { clearTimeout(t); return x; }, function (e) { clearTimeout(t); throw e; });
+  }
   function flush() {
-    var q = load(); if (!q.length || !navigator.onLine) return;
-    var item = q[0];
-    fetch('/api/checkin', { method: 'POST', headers: { 'content-type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify(item) })
-      .then(function (r) { return r.json().then(function (b) { return { status: r.status, body: b }; }); })
-      .then(function (res) {
-        if (res.status === 401) { note('Sign in again to send your saved check-ins.'); return; }
-        q.shift(); save(q);
+    if (busy) { again = true; return; }
+    if (!load().length) return;
+    busy = true; again = false;
+    var todo = load();
+    (function next() {
+      var item = todo.shift();
+      if (!item) { stop(); return; }
+      send(item).then(function (res) {
+        if (res.status === 401) { note(res.body.error || 'Sign in again to send your saved check-ins.'); return next(); }
+        var gone = JSON.stringify(item), done = false;
+        save(load().filter(function (x) { if (!done && JSON.stringify(x) === gone) { done = true; return false; } return true; }));
         note(res.body.ok ? 'Saved check-in sent: ' + res.body.course + '.' : 'A saved check-in was refused: ' + res.body.error);
-        flush();
-      }).catch(function () {});
+        next();
+      }).catch(stop);
+    })();
+    // Asked again while sending (the connection came back meanwhile): go once more.
+    function stop() { busy = false; if (again) setTimeout(flush, 500); }
   }
-  var f = document.getElementById('checkin-form');
-  if (f) {
-    var pending = load().length;
-    if (pending) note(pending + ' check-in(s) saved on this phone, waiting for a connection.');
-    f.addEventListener('submit', function (ev) {
-      f.elements.at.value = new Date().toISOString();
-      if (navigator.onLine) return;
-      ev.preventDefault();
-      var q = load(); q.push({ code: f.elements.code.value.trim().toUpperCase(), at: f.elements.at.value }); save(q);
-      f.reset(); note('No connection: check-in saved on this phone. It will be sent automatically when you are back online.');
-    });
-  }
+  window.erionkaQueue = { send: send, flush: flush, note: note, count: function () { return load().length; }, add: function (item) { var q = load(); q.push(item); save(q); } };
+  if (load().length) note(load().length + ' check-in(s) saved on this phone, waiting for a connection.');
   window.addEventListener('online', flush);
+  setInterval(function () { if (!document.hidden && navigator.onLine) flush(); }, 10000);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) flush(); });
   flush();
+  // Signing out removes the saved copies of pages from this phone.
+  document.querySelectorAll('form[action="/logout"]').forEach(function (f) { f.addEventListener('submit', function () { if (window.caches) caches.delete('erionka-pages'); }); });
+  // Register: tick or untick everyone shown, with a count before saving.
+  var boxes = document.querySelectorAll('.register input[name=present][type=checkbox]');
+  if (boxes.length) {
+    var count = function () { var n = 0; boxes.forEach(function (b) { if (b.checked) n++; }); var c = document.getElementById('tick-count'); if (c) c.textContent = n + ' of ' + boxes.length + ' ticked. Press Save register to keep it.'; };
+    document.querySelectorAll('[data-tick]').forEach(function (b) { b.addEventListener('click', function () { boxes.forEach(function (x) { x.checked = b.dataset.tick === '1'; }); count(); }); });
+    boxes.forEach(function (b) { b.addEventListener('change', count); });
+  }
   // Back: return to the previous page when it was on this site; otherwise follow the link (up to the section).
   document.querySelectorAll('a[data-back]').forEach(function (a) {
     a.addEventListener('click', function (e) {

@@ -1,12 +1,13 @@
 // Erionka: request router. One Worker serves every account and role.
 
-import { takeAttendance, register } from './attendance.js';
+import { takeAttendance, register, codeSettings, meetingCode } from './attendance.js';
 import { html, text, redirect, HttpError } from './util.js';
 import { page } from './layout.js';
 import { currentPerson, isOwner, startGoogle, finishGoogle, clearCookie } from './auth.js';
 import { accessFor } from './roles.js';
 import { getAccountBySlug } from './data.js';
-import { landing, login, me, openAccount, join, checkin, checkinApi } from './home.js';
+import { landing, login, me, openAccount, join, checkin, checkinApi, checkinOffline } from './home.js';
+import { phonePage, enrolOptions, enrolFinish, phonesPage } from './passkey.js';
 import { themePage } from './theme.js';
 import { guidePage } from './guide.js';
 import { themeAttrs } from './palettes.js';
@@ -15,7 +16,7 @@ import { calendar } from './calendar.js';
 import { assessments, assessment, marks, materialsPost, FRAME_HOSTS } from './teaching.js';
 import { reports, attendancePage, directory, savePhone } from './reports.js';
 import { ownerConsole } from './owner.js';
-import { scan, done, livePage, liveStatus, closeMeeting, decideDevice } from './qr.js';
+import { scan, done, verifyScan, livePage, liveStatus, closeMeeting, decideDevice } from './qr.js';
 import { personFromDevice } from './auth.js';
 import { demoPage, demoSignIn } from './demo.js';
 import { MANIFEST, ICON, SERVICE_WORKER, APP_JS } from './static.js';
@@ -63,7 +64,9 @@ async function route(request, env) {
   const ctx = { request, env, url, person };
 
   const q = /^\/q\/([0-9a-f.]+)$/.exec(path);
+  if (path === '/checkin/offline') return checkinOffline();
   if (path === '/q/done') return done(ctx);
+  if (path === '/q/verify' && method === 'POST') return verifyScan(ctx);
   if (q && method === 'GET') return scan(ctx, q[1]);
 
   if (path === '/') return landing(ctx);
@@ -77,6 +80,9 @@ async function route(request, env) {
   const pv = /^\/privacy\/([a-z0-9-]+)$/.exec(path);
   if (pv) return privacyPage(ctx, pv[1]);
   if (path === '/me/phone' && method === 'POST') return savePhone(ctx);
+  if (path === '/me/passkey') return phonePage(ctx);
+  if (path === '/me/passkey/options' && method === 'POST') return enrolOptions(ctx);
+  if (path === '/me/passkey/register' && method === 'POST') return enrolFinish(ctx);
   if (path === '/me/settings' && method === 'POST') return saveProfile(ctx);
   if (path === '/owner/privacy' && method === 'POST') return savePlatformPrivacy(ctx);
   if (path === '/owner/site' && method === 'POST') return saveSiteDetails(ctx);
@@ -115,17 +121,20 @@ async function route(request, env) {
     if (rest === '/joiners') return joiners(actx);
     const as = /^\/assessments\/(\d+)(\/marks)?$/.exec(rest);
     if (as) { if (!access.member) throw new HttpError(403, 'You are not a member of this account.'); return as[2] ? marks(actx, Number(as[1])) : assessment(actx, Number(as[1])); }
-    const c = /^\/courses\/(\d+)(\/checkin|\/materials|\/attendance)?$/.exec(rest);
+    const c = /^\/courses\/(\d+)(\/checkin|\/materials|\/attendance|\/codes)?$/.exec(rest);
     if (c && !c[2]) { if (!access.member) throw new HttpError(403, 'You are not a member of this account.'); return courseDetail(actx, Number(c[1])); }
     if (c && c[2] === '/checkin' && method === 'POST') return openCheckin(actx, Number(c[1]));
     if (c && c[2] === '/materials' && method === 'POST') { if (!access.member) throw new HttpError(403, 'You are not a member of this account.'); return materialsPost(actx, Number(c[1])); }
+    if (c && c[2] === '/codes' && method === 'POST') return codeSettings(actx, Number(c[1]));
     if (c && c[2] === '/attendance' && method === 'POST') return takeAttendance(actx, Number(c[1]));
     const reg = /^\/meetings\/(\d+)$/.exec(rest);
     if (reg) return register(actx, Number(reg[1]));
-    const mt = /^\/meetings\/(\d+)\/(live|status|close)$/.exec(rest);
+    const mt = /^\/meetings\/(\d+)\/(live|status|close|code)$/.exec(rest);
     if (mt && mt[2] === 'live') return livePage(actx, Number(mt[1]));
     if (mt && mt[2] === 'status') return liveStatus(actx, Number(mt[1]));
     if (mt && mt[2] === 'close' && method === 'POST') return closeMeeting(actx, Number(mt[1]));
+    if (mt && mt[2] === 'code' && method === 'POST') return meetingCode(actx, Number(mt[1]));
+    if (rest === '/phones') return phonesPage(actx);
     if (rest === '/devices' && method === 'POST') return decideDevice(actx);
   }
   throw new HttpError(404, 'Page not found.');

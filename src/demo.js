@@ -319,6 +319,13 @@ export async function demoSignIn(ctx) {
     const p = PERSONAS[as];
     if (!p) throw new HttpError(400, 'Unknown demo person.');
     id = p.id;
+    // Demo people are shared: forget a phone an earlier visitor secured, so the next one can try it too.
+    const old = new Date(Date.now() - 30 * 60e3).toISOString();
+    await env.DB.batch([
+      env.DB.prepare("UPDATE passkeys SET status = 'revoked', revoked_at = ?, revoke_reason = 'Demo reset' WHERE person_id = ? AND status = 'active' AND created_at < ?").bind(nowIso(), id, old),
+      env.DB.prepare("UPDATE devices SET status = 'revoked' WHERE person_id = ? AND status = 'active' AND created_at < ?").bind(id, old),
+      env.DB.prepare("DELETE FROM phone_requests WHERE person_id = ? AND requested_at < ?").bind(id, old),
+    ]);
   }
   return redirect(next, 303, { 'set-cookie': sessionCookie(request, await signSession(env, id)) });
 }

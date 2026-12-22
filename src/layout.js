@@ -316,6 +316,6 @@ function accountNav(account, access, active) {
   if (access?.manage || access?.lecturer) items.push(['/people', access?.manage ? 'People' : 'Join requests']);
   if (access?.staff) items.push(['/joiners', 'New in class']);
   if (access?.member) items.push(['/notifications', 'Notifications']);
-  if (access?.manage) items.push(['/settings', 'Settings']);
+  if (access?.manage) items.push(['/phones', 'Phones'], ['/settings', 'Settings']);
   return html`<nav class="side">${items.map(([p, label]) => html`<a href="${base + p}" class="${active === p ? 'on' : ''}">${label}</a>`)}</nav>`;
 }

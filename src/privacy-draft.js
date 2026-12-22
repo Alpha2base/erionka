@@ -22,6 +22,7 @@ From Google when you sign in: your name, email address and profile picture. We n
 From you: a phone and WhatsApp number if you add them, and how you want to be notified.
 From your department: your roles, student or matric number, level, programme, course registrations, timetable, assessment answers and links, marks, feedback and results.
 When you check in to a class: the time, how you checked in, whether your phone was offline, and a scrambled identifier for your phone with a short description such as "Android phone". This is how one phone is matched to one student. We do not record your location.
+When you secure your phone for check-in, your phone makes a passkey. We keep its public key, its ID, a name for the phone such as "Tecno Spark · Chrome", whether your Google or Apple account syncs it, and the dates it was made and last used. Your fingerprint, face and PIN stay on your phone: they are never sent to us and we never store them. If you ask to change phone, we keep your reason and who decided.
 For accountability: a log of important actions, such as approvals and changed settings, with who did them and when.
 Technical request logs, kept by our hosting provider to run and protect the site.
 
@@ -52,8 +53,9 @@ We use only what the site needs, with no advertising or tracking cookies:
 erionka_session keeps you signed in, for 14 days.
 erionka_oauth and erionka_pending finish signing in or checking in, for 10 minutes.
 erionka_device remembers your phone for class check-in, for 400 days.
+erionka_passkey finishes securing your phone, for 5 minutes.
 palette and bg remember your colour theme and background, for 400 days.
-Your browser also stores check-ins waiting to be sent and the handbook chapters you have read.
+Your browser also stores check-ins waiting to be sent, the ID of your passkey, copies of pages for use without a connection (removed when you sign out) and the handbook chapters you have read.
 
 ## Your rights
 Depending on the law where you live, including the Nigeria Data Protection Act 2023 and, where it applies, the UK or EU GDPR, you may ask for a copy of your information, have it corrected or deleted, limit or object to its use, receive it in a portable form, or withdraw consent you gave. Some academic records must be kept by law or by your institution's rules.
