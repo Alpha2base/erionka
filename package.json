@@ -7,13 +7,17 @@
   "scripts": {
     "test": "node --no-warnings --test test/*.test.mjs",
     "dev": "wrangler d1 migrations apply DB --local && wrangler dev",
-    "deploy": "wrangler d1 migrations apply DB --remote && wrangler deploy"
+    "deploy": "wrangler d1 migrations apply DB --remote && wrangler deploy",
+    "build:charts": "node tools/build-charts.mjs"
   },
   "dependencies": {
     "@simplewebauthn/server": "14.2.1"
   },
   "devDependencies": {
     "@simplewebauthn/browser": "14.2.0",
+    "echarts": "^6.1.0",
+    "echarts-gl": "^2.1.0",
+    "esbuild": "^0.28.2",
     "wrangler": "^4.0.0"
   }
 }

@@ -102,15 +102,18 @@ test('course page tabs: one section at a time; students see only theirs', async 
   assert.match((await lec.req(`${c}/codes`, { form: { days: '1', small: '0' } })).location, /tab=attendance&msg=/);
 });
 
-test('menu: grouped for staff, short for students, with the current page marked; skip link and previews', async () => {
+test('menu: tabs that open, with the current page marked; skip link and previews', async () => {
   const t = setup();
   const lec = t.browser(), stu = t.browser();
   await lec.demo('lecturer'); await stu.demo('student');
   const l = (await lec.req(`${S}/courses`)).text, s = (await stu.req(`${S}/courses`)).text;
-  for (const g of ['Teaching', 'Students', 'Records', 'Department']) assert.match(l, new RegExp(`<b id="nav-g\\d">${g}</b>`));
+  for (const g of ['Teaching', 'Students', 'Records', 'Department']) assert.match(l, new RegExp(`</svg>${g}</summary>`));
   assert.match(l, /href="\/a\/demo-computer-science\/phones"/);
   assert.match(l, /courses" class="on" aria-current="page"/);
-  assert.doesNotMatch(s, /nav-g1|\/phones"/);
+  assert.match(l, /<details name="menu" class="here" open><summary>.{0,300}Teaching<\/summary>/, 'the tab of the current page is open');
+  assert.equal(l.match(/<details name="menu"[^>]* open>/g).length, 1);
+  assert.match(s, /My record<\/summary>/);
+  assert.doesNotMatch(s, /Department<\/summary>|\/phones"/);
   for (const p of ['/', '/guide', '/login', '/privacy']) {
     const h = (await t.browser().req(p)).text;
     assert.match(h, /<meta name="description" content="[^"]{50,}"/, p);

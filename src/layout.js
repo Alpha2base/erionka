@@ -5,7 +5,7 @@ import { PALETTE_CSS } from './palettes.js';
 
 const CSS = `
 :root{--ink:#101a2b;--muted:#5b6678;--line:rgba(16,26,43,.1);--bg:#eef1f8;--card:rgba(255,255,255,.78);--solid:#fff;--accent:#3b5bfd;--accent2:#7c3aed;--deep:#2a3fb8;--g1:#7c9bff;--g2:#d9a8ff;--glow:rgba(59,91,253,.35);--good:#0f7a4b;--warn:#9a6700;--bad:#d92d3a;
---shadow:0 1px 0 rgba(255,255,255,.9) inset,0 10px 30px -12px rgba(16,26,43,.25),0 2px 6px -2px rgba(16,26,43,.08);--lift:0 1px 0 rgba(255,255,255,.9) inset,0 24px 50px -18px rgba(40,50,120,.4),0 6px 14px -6px rgba(16,26,43,.15);--r:16px;--ease:cubic-bezier(.2,.9,.25,1.1)}
+--shadow:0 1px 0 rgba(255,255,255,.9) inset,0 10px 30px -12px rgba(16,26,43,.25),0 2px 6px -2px rgba(16,26,43,.08);--lift:0 1px 0 rgba(255,255,255,.9) inset,0 24px 50px -18px rgba(40,50,120,.4),0 6px 14px -6px rgba(16,26,43,.15);--r:16px;--rail:#1c2a78;--ease:cubic-bezier(.2,.9,.25,1.1)}
 @media (prefers-color-scheme:dark){:root{--ink:#e9ecff;--muted:#9aa3c7;--line:rgba(255,255,255,.1);--bg:#0a0f24;--card:rgba(22,29,62,.72);--solid:#141b3d;--accent:#7c8cff;--accent2:#c084fc;--glow:rgba(124,140,255,.4);--good:#3ddc97;--bad:#ff6b7d;
 --shadow:0 1px 0 rgba(255,255,255,.06) inset,0 12px 30px -12px rgba(0,0,0,.6);--lift:0 1px 0 rgba(255,255,255,.08) inset,0 26px 60px -20px rgba(0,0,0,.75),0 0 0 1px rgba(124,140,255,.25)}}
 @view-transition{navigation:auto}::view-transition-old(root){animation:.25s ease both vt-out}::view-transition-new(root){animation:.35s var(--ease) both vt-in}
@@ -23,19 +23,23 @@ header .brand i{width:28px;height:28px;border-radius:9px;display:grid;place-item
 header .brand:hover i{transform:perspective(200px) rotateX(-10deg) rotateY(200deg)}
 header .who{margin-left:auto;color:var(--muted);font-size:14px}
 .wrap{display:flex;max-width:1160px;margin:0 auto;gap:8px}
-nav.side{position:sticky;top:64px;align-self:start;width:210px;padding:18px 10px;flex:none;perspective:600px}
-nav.side a{position:relative;display:block;padding:9px 14px;margin:2px 0;border-radius:12px;text-decoration:none;color:var(--muted);font-weight:500;transition:transform .35s var(--ease),background .25s,color .25s}
-nav.side a:hover{color:var(--ink);background:var(--card);transform:translateZ(18px) translateX(3px)}
-nav.side a.on{color:var(--ink);font-weight:650;background:var(--solid);box-shadow:var(--shadow)}
-nav.side a.on::before{content:"";position:absolute;left:4px;top:25%;bottom:25%;width:3px;border-radius:3px;background:linear-gradient(var(--accent),var(--accent2));box-shadow:0 0 10px var(--glow)}
-nav.side .group+.group{margin-top:12px}nav.side .group>b{display:block;padding:0 14px 2px;font-size:11px;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);font-weight:700}
-.grouped a{padding-top:7px;padding-bottom:7px}
+body.wide .wrap{max-width:1640px}
+nav.side{--on:#fff;--dim:rgba(255,255,255,.82);position:sticky;top:72px;align-self:start;width:230px;max-height:calc(100vh - 88px);overflow-y:auto;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.3) transparent;margin:16px 0 16px 10px;padding:12px 10px;flex:none;border-radius:20px;background-color:var(--rail);background-image:linear-gradient(165deg,rgba(255,255,255,.1),transparent 45%,rgba(0,0,0,.18));box-shadow:0 1px 0 rgba(255,255,255,.18) inset,0 24px 48px -20px rgba(8,14,45,.6)}
+nav.side a,nav.side summary{position:relative;display:flex;align-items:center;gap:11px;min-height:42px;padding:8px 12px;margin:2px 0;border-radius:12px;text-decoration:none;color:var(--dim);font-weight:550;transition:background .2s,color .2s}
+nav.side svg{width:19px;height:19px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+nav.side summary{cursor:pointer;list-style:none;user-select:none}nav.side summary::-webkit-details-marker{display:none}
+nav.side summary::after{content:"";width:7px;height:7px;margin:0 3px 3px auto;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(45deg);transition:transform .3s var(--ease)}nav.side details[open]>summary::after{transform:translateY(4px) rotate(-135deg)}
+nav.side a:hover,nav.side summary:hover{color:var(--on);background:rgba(255,255,255,.12)}nav.side :focus-visible{outline:2px solid #fff;outline-offset:-2px}
+nav.side details[open]>summary,nav.side details.here>summary{color:var(--on);font-weight:700}nav.side details[open]{padding-bottom:4px;border-radius:14px;background:rgba(255,255,255,.07)}
+nav.side .sub{margin:0 6px 0 21px;padding-left:10px;border-left:1.5px solid rgba(255,255,255,.22)}nav.side .sub a{min-height:36px;padding:6px 12px;font-size:15px}
+nav.side details[open] .sub{animation:subin .3s ease both}@keyframes subin{from{opacity:0;transform:translateY(-6px)}}
+nav.side a.on{color:#10162f;font-weight:700;background:#fff;box-shadow:0 8px 18px -8px rgba(0,0,0,.55)}
 .skip{position:absolute;left:12px;top:-60px;z-index:50;padding:10px 16px;border-radius:0 0 12px 12px;background:var(--solid);color:var(--accent);font-weight:700;box-shadow:var(--lift)}.skip:focus{top:0}main:focus{outline:0}
 .team-line{display:flex;flex-wrap:wrap;gap:4px 22px;margin:0 0 12px;font-size:14px}.team-line div{display:flex;gap:6px}.team-line dt{color:var(--muted)}.team-line dd{margin:0;font-weight:600}
 main{flex:1;padding:20px 18px 48px;min-width:0}
 main>*{animation:enter .6s var(--ease) both}main>*:nth-child(2){animation-delay:.05s}main>*:nth-child(3){animation-delay:.1s}main>*:nth-child(4){animation-delay:.15s}main>*:nth-child(n+5){animation-delay:.2s}
 @keyframes enter{from{opacity:0;transform:translateY(16px) rotateX(-8deg);transform-origin:top}}
-@media (max-width:720px){.wrap{display:block}nav.side{position:static;width:auto;display:flex;gap:4px;overflow-x:auto;padding:10px;scrollbar-width:none}nav.side a{white-space:nowrap}nav.side .group{display:flex;gap:4px;align-items:center}nav.side .group+.group{margin:0;padding-left:8px;border-left:1px solid var(--line)}nav.side .group>b{padding:0 4px}nav.side a.on::before{left:25%;right:25%;top:auto;bottom:3px;width:auto;height:3px}}
+@media (max-width:720px){.wrap{display:block}nav.side{position:static;width:auto;max-height:none;margin:10px;padding:8px;display:flex;flex-wrap:wrap;gap:4px}nav.side a,nav.side summary{margin:0;padding:8px 11px;gap:8px}nav.side summary::after{margin-left:4px}nav.side details[open]{flex-basis:100%;padding:0 6px 6px}nav.side .sub{display:flex;flex-wrap:wrap;gap:4px;margin:0;padding:4px 0 0;border:0}nav.side .sub a{background:rgba(255,255,255,.1)}nav.side .sub a.on{background:#fff}}
 h1{font-size:clamp(24px,3vw,30px);letter-spacing:-.025em;margin:4px 0 14px}h2{font-size:18px;letter-spacing:-.01em;margin:28px 0 10px}
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin:14px 0;perspective:900px}
 .card,[data-tilt]{--rx:0deg;--ry:0deg;--mx:50%;--my:50%;transform:rotateX(var(--rx)) rotateY(var(--ry));transform-style:preserve-3d;transition:transform .45s var(--ease),box-shadow .3s}
@@ -287,13 +291,13 @@ animation:pop 1.1s cubic-bezier(.1,.8,.3,1) calc(.7s + var(--d)) forwards;transf
 @media (prefers-reduced-motion:reduce){.coin,.coin .t,.burst i,.qr-card,.warn-icon{animation:none!important}.coin .t{stroke-dashoffset:0}}`;
 
 // `description` is for search engines and link previews (public pages); `heading` replaces the title there.
-export function page({ title, person, account, access, active = '', body, flash = '', head = '', scripts = '', description = '', heading = '' }) {
+export function page({ wide = false, title, person, account, access, active = '', body, flash = '', head = '', scripts = '', description = '', heading = '' }) {
   const nav = account ? accountNav(account, access, active) : '';
   return new Response(html`<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>${heading || `${title} · Erionka`}</title>${description ? socialTags(heading || `${title} · Erionka`, description) : ''}
 <link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#3b5bfd">
 <style>${raw(CSS)}
-${raw(PALETTE_CSS)}</style>${head}</head><body>
+${raw(PALETTE_CSS)}</style>${head}</head><body${wide ? raw(' class="wide"') : ''}>
 <a class="skip" href="#main">Skip to content</a>
 <header><a class="brand" href="/"><i>E</i>Erionka</a>${account ? html`<span>${account.name}${account.institution ? html` <span class="muted">· ${account.institution}</span>` : ''}${account.verified ? '' : html` <span class="tag">unverified</span>`}${account.demo ? html` <a class="tag" href="/demo">demo</a>` : ''}</span>` : ''}
 <a class="nav-guide" href="/guide" title="How to use Erionka">Guide</a><a class="theme-link" href="/theme" title="Colour theme" aria-label="Colour theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.6-.8 1.6-1.6 0-1-.9-1.4-.9-2.3 0-.9.7-1.6 1.6-1.6H17a4 4 0 0 0 4-4C21 6.6 17 3 12 3z"/><circle cx="7.5" cy="11" r="1.2"/><circle cx="10" cy="7" r="1.2"/><circle cx="15" cy="7.5" r="1.2"/></svg></a><span class="who">${person ? html`${person.name} · <a href="/me">My page</a> · <form class="inline" method="post" action="/logout"><button class="quiet" style="padding:2px 8px">Sign out</button></form>` : html`<a href="/login">Sign in</a>`}</span></header>
@@ -315,23 +319,33 @@ function pagenav(account, person, active, title) {
   return html`<div class="pagenav"><a class="btn quiet small" href="${up}" data-back>&larr; Back</a><a class="btn quiet small" href="${home}">&#8962; Home</a></div>`;
 }
 
-// The menu: a short flat list for students, grouped by task for staff.
+// The menu: tabs that open to show their pages, one at a time (plain <details>, so it works without scripts).
+// The tab holding the current page starts open.
+const ICONS = {
+  home: 'M3 11l9-7 9 7M5 10v10h5v-6h4v6h5V10', bell: 'M6 16V11a6 6 0 1 1 12 0v5l2 2H4zM10 21h4', teach: 'M3 5h7a2 2 0 0 1 2 2v13a2 2 0 0 0-2-2H3zM21 5h-7a2 2 0 0 0-2 2v13a2 2 0 0 1 2-2h7z',
+  people: 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 6.5M18 14.5a6.5 6.5 0 0 1 3.5 5.5', chart: 'M4 20V10M10 20V4M16 20v-7M21 20H3', building: 'M4 21V5l8-3v19M12 8h8v13M2 21h20M7 8h2M7 12h2M7 16h2M15 12h2M15 16h2',
+};
+const icon = (k) => raw(`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[k]}"/></svg>`);
+
 function accountNav(account, access, active) {
   const base = `/a/${account.slug}`;
   const a = access || {};
-  const link = ([p, label]) => html`<a href="${base + p}" class="${active === p ? 'on' : ''}" ${active === p ? raw('aria-current="page"') : ''}>${label}</a>`;
+  const link = ([p, label, ic]) => html`<a href="${base + p}" class="${active === p ? 'on' : ''}" ${active === p ? raw('aria-current="page"') : ''}>${ic ? icon(ic) : ''}${label}</a>`;
   const attendance = a.student && ['/attendance', a.staff ? 'My attendance' : 'Attendance'];
   const transcript = (a.student || a.manage || a.oversight || a.levels?.length) && ['/transcript', a.student && !a.staff ? 'Transcript' : 'Transcripts'];
-  const inbox = a.member && ['/notifications', 'Notifications'];
-  const teaching = [['/calendar', 'Calendar'], ['/timetable', 'Timetable'], ['/courses', 'Courses'], ['/assessments', 'Assessments']];
-  if (!a.staff) return html`<nav class="side" aria-label="Main menu">${[['', 'Dashboard'], ...teaching, attendance, ['/reports', 'My progress'], transcript, ['/staff', 'Staff'], inbox].filter(Boolean).map(link)}</nav>`;
-  const phones = a.manage || a.lecturer;
-  const groups = [
-    ['', [['', 'Dashboard'], inbox]],
-    ['Teaching', teaching],
-    ['Students', [(a.manage || a.lecturer) && ['/people', a.manage ? 'People' : 'Join requests'], ['/joiners', 'New in class'], phones && ['/phones', 'Phones'], a.manage && ['/import', 'Import']]],
-    ['Records', [['/reports', 'Reports'], transcript, attendance]],
-    ['Department', [['/staff', 'Staff'], a.setsDates && ['/semester', 'Semester dates'], a.manage && ['/settings', 'Settings']]],
+  const pages = [['/calendar', 'Calendar'], ['/timetable', 'Timetable'], ['/courses', 'Courses'], ['/assessments', 'Assessments']];
+  const tabs = a.staff ? [
+    ['Teaching', 'teach', pages],
+    ['Students', 'people', [(a.manage || a.lecturer) && ['/people', a.manage ? 'People' : 'Join requests'], ['/joiners', 'New in class'], (a.manage || a.lecturer) && ['/phones', 'Phones'], a.manage && ['/import', 'Import']]],
+    ['Records', 'chart', [['/reports', 'Reports'], transcript, attendance]],
+    ['Department', 'building', [['/staff', 'Staff'], a.setsDates && ['/semester', 'Semester dates'], a.manage && ['/settings', 'Settings']]],
+  ] : [
+    ['Learning', 'teach', pages],
+    ['My record', 'chart', [attendance, ['/reports', 'My progress'], transcript]],
   ];
-  return html`<nav class="side grouped" aria-label="Main menu">${groups.map(([label, items], i) => html`<div class="group" ${label ? raw(`role="group" aria-labelledby="nav-g${i}"`) : ''}>${label ? html`<b id="nav-g${i}">${label}</b>` : ''}${items.filter(Boolean).map(link)}</div>`)}</nav>`;
+  const tab = ([label, ic, items]) => {
+    const list = items.filter(Boolean), here = list.some(([p]) => p === active);
+    return html`<details name="menu" class="${here ? 'here' : ''}" ${here ? raw('open') : ''}><summary>${icon(ic)}${label}</summary><div class="sub">${list.map(link)}</div></details>`;
+  };
+  return html`<nav class="side" aria-label="Main menu">${link(['', 'Dashboard', 'home'])}${a.member ? link(['/notifications', 'Notifications', 'bell']) : ''}${tabs.map(tab)}${a.staff ? '' : link(['/staff', 'Staff', 'people'])}</nav>`;
 }
