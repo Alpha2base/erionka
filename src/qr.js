@@ -6,6 +6,8 @@
 // The projector page computes the codes itself (it is given the secret), so the screen needs no
 // network after it loads. A photo of the code sent to a friend stops working within 30 seconds.
 //
+// A lecturer may choose a fixed code instead (meetings.qr_static): window 0, valid until check-in closes.
+//
 // Phones: the first phone a student checks in with is remembered (a random id in a long-lived
 // cookie; the database keeps only its hash). Later scans from that phone sign the student in
 // automatically. A different phone is held as "pending" until the lecturer approves it ("see the
@@ -39,9 +41,11 @@ export async function checkToken(env, token, now = Date.now()) {
   if (!t) return { error: 'This is not a check-in code.' };
   const mid = Number(t[1]), w = Number(t[2]);
   const cur = windowOf(now);
-  if (w < cur - 2 || w > cur + 1) return { error: 'This code has expired. Scan the code on the screen again.' };
+  const expired = { error: 'This code has expired. Scan the code on the screen again.' };
+  if (w !== 0 && (w < cur - 2 || w > cur + 1)) return expired;
   const m = await env.DB.prepare("SELECT m.*, c.code AS course_code, c.title AS course_title, a.slug, a.name AS account_name, a.student_cap, a.passkey_mode FROM meetings m JOIN courses c ON c.id = m.course_id JOIN accounts a ON a.id = m.account_id WHERE m.id = ? AND m.mode = 'qr'").bind(mid).first();
   if (!m || !m.secret) return { error: 'This check-in was not found.' };
+  if ((w === 0) !== Boolean(m.qr_static)) return expired;
   if ((await qrSig(m.secret, mid, w)) !== t[3]) return { error: 'This code is not valid. Scan the code on the screen again.' };
   const iso = new Date(now).toISOString();
   if (iso < m.opens_at || iso >= m.closes_at) return { error: `Check-in for ${m.course_code} is closed.` };
@@ -131,15 +135,15 @@ export async function tellTeachers(env, meeting, body, kind) {
 
 // ---------------------------------------------------------------- lecturer side
 
-export async function openQr(ctx, course, minutes = 15, codeOk = false) {
+export async function openQr(ctx, course, minutes = 15, codeOk = false, fixed = false) {
   const { env, account, person } = ctx;
   const now = new Date();
   const closes = new Date(now.getTime() + minutes * 60e3);
   // A short code is always made, but it works only when the lecturer allows typed codes (code_ok).
   let code = shortCode();
   for (let i = 0; i < 5 && (await env.DB.prepare('SELECT 1 FROM meetings WHERE code = ? AND closes_at > ?').bind(code, now.toISOString()).first()); i++) code = shortCode();
-  const r = await env.DB.prepare("INSERT INTO meetings (account_id, course_id, code, opens_at, closes_at, created_by, created_at, mode, secret, code_ok) VALUES (?, ?, ?, ?, ?, ?, ?, 'qr', ?, ?)")
-    .bind(account.id, course.id, code, now.toISOString(), closes.toISOString(), person.id, now.toISOString(), randomId(32), codeOk ? 1 : 0).run();
+  const r = await env.DB.prepare("INSERT INTO meetings (account_id, course_id, code, opens_at, closes_at, created_by, created_at, mode, secret, code_ok, qr_static) VALUES (?, ?, ?, ?, ?, ?, ?, 'qr', ?, ?, ?)")
+    .bind(account.id, course.id, code, now.toISOString(), closes.toISOString(), person.id, now.toISOString(), randomId(32), codeOk ? 1 : 0, fixed ? 1 : 0).run();
   return redirect(`/a/${account.slug}/meetings/${r.meta.last_row_id}/live`, 303);
 }
 
@@ -161,7 +165,7 @@ export async function livePage(ctx, mid) {
 <body class="live">
 <div class="stars" aria-hidden="true"></div>
 <main id="stage" data-mid="${m.id}" data-secret="${m.secret}" data-origin="${origin}" data-now="${Date.now()}" data-opens="${m.opens_at}" data-closes="${m.closes_at}"
-  data-status="/a/${account.slug}/meetings/${m.id}/status" data-devices="/a/${account.slug}/devices" data-close="/a/${account.slug}/meetings/${m.id}/close" data-code="${m.code_ok ? m.code : ''}">
+  data-status="/a/${account.slug}/meetings/${m.id}/status" data-devices="/a/${account.slug}/devices" data-close="/a/${account.slug}/meetings/${m.id}/close" data-code="${m.code_ok ? m.code : ''}" data-fixed="${m.qr_static ? '1' : ''}">
   <header class="top"><div><span class="pill">Live check-in</span><h1>${m.course_code}</h1><p>${m.course_title}</p></div>
     <div class="count"><span id="present">0</span><small>present</small></div></header>
   <section class="orb-wrap">
@@ -173,15 +177,15 @@ export async function livePage(ctx, mid) {
         <circle class="timer-bg" cx="300" cy="300" r="268" />
         <circle class="timer" id="timer" cx="300" cy="300" r="268" />
       </svg>
-      <canvas id="qr" width="1040" height="1040" role="img" aria-label="Check-in QR code. It changes every 10 seconds."></canvas>
+      <canvas id="qr" width="1040" height="1040" role="img" aria-label="Check-in QR code.${m.qr_static ? '' : ' It changes every 10 seconds.'}"></canvas>
     </div>
-    <p class="hint">Scan with your phone camera. The code changes every <strong>10 s</strong>. <span id="left"></span></p>
+    <p class="hint">Scan with your phone camera. ${m.qr_static ? '' : html`The code changes every <strong>10 s</strong>. `}<span id="left"></span></p>
   </section>
   <aside class="side">
     <h2>Just arrived</h2><ul id="recent" class="recent"></ul>
     <h2>Phones to approve</h2><ul id="pending" class="pending"><li class="muted">None</li></ul>
     ${m.code_ok ? html`<p class="fallback">No camera? Go to <strong>${new URL(origin).host}/checkin</strong> and type <strong class="mono">${m.code}</strong></p>` : ''}
-    <p class="actions"><button id="closeNow" class="ghost">Close check-in</button> <a class="ghost" href="/a/${account.slug}/courses/${m.course_id}">Attendance</a> <a class="ghost" href="/a/${account.slug}/meetings/${m.id}">Mark by hand</a></p>
+    <p class="actions"><button id="closeNow" class="ghost">Close check-in</button> <a class="ghost" href="/a/${account.slug}/courses/${m.course_id}?tab=attendance">Attendance</a> <a class="ghost" href="/a/${account.slug}/meetings/${m.id}">Mark by hand</a></p>
   </aside>
 </main>
 <script src="/vendor/qrcode.js"></script><script src="/live.js"></script>
@@ -253,13 +257,14 @@ export async function done(ctx) {
   const { env, request } = ctx;
   const p = await readValue(env, getCookie(request, PENDING));
   if (!p) return result(ctx, { ok: false, title: 'Scan again', error: 'Scan the code on the screen to check in.' });
-  const m = await env.DB.prepare("SELECT m.*, c.code AS course_code, c.title AS course_title, a.slug, a.name AS account_name, a.student_cap, a.timezone, a.passkey_mode FROM meetings m JOIN courses c ON c.id = m.course_id JOIN accounts a ON a.id = m.account_id WHERE m.id = ?").bind(p.mid).first();
+  const m = await env.DB.prepare("SELECT m.*, c.code AS course_code, c.title AS course_title, a.slug, a.name AS account_name, a.student_cap, a.timezone, a.passkey_mode, a.demo FROM meetings m JOIN courses c ON c.id = m.course_id JOIN accounts a ON a.id = m.account_id WHERE m.id = ?").bind(p.mid).first();
   if (!m) return result(ctx, { ok: false, title: 'Scan again', error: 'This check-in was not found.' });
 
   const cookies = [];
   // ctx.person is also set by a remembered phone (see index.js), on check-in pages only.
   const person = ctx.person;
   if (!person) return signInPage(ctx, m);
+  if (m.demo && !ctx.demo) return result(ctx, { ok: false, title: 'Demo class', error: 'This class belongs to the demo, which only the site owner can use.' });
 
   const f = request.method === 'POST' ? await form(request) : {};
   // First time in this department: matric number and level.
@@ -349,7 +354,7 @@ export async function verifyScan(ctx) {
 }
 
 function signInPage(ctx, m) {
-  const demo = ctx.env.DEMO_MODE === '1';
+  const demo = ctx.demo;
   const students = Object.entries(PERSONAS).filter(([, p]) => p.roles.includes('student'));
   return page({ title: 'Check in', body: html`<section class="qr-card">
     <p class="pill">${m.course_code}</p><h1>Sign in to check in</h1>

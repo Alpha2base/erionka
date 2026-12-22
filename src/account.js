@@ -2,12 +2,12 @@
 // The calendar is in calendar.js; assessments and materials in teaching.js; reports in reports.js.
 
 import { openQr } from './qr.js';
-import { html, form, redirect, nowIso, isIsoDate, fmtDate, parseTime, fmtTime, DAYS, shortCode, HttpError, randomId, parseLevel, levelInput, LEVEL_ERROR } from './util.js';
+import { html, raw, form, redirect, nowIso, isIsoDate, fmtDate, parseTime, fmtTime, DAYS, shortCode, HttpError, randomId, parseLevel, levelInput, LEVEL_ERROR } from './util.js';
 import { page } from './layout.js';
 import { ROLE_LABELS } from './roles.js';
 import { currentSemester, studentCount, slotsFor, studentRecord, audit, courseTeam, myCourseIds, cleanProgramme, programmeTypes, categoryFor, parseProgrammeTypes, formatProgrammeTypes } from './data.js';
 import { materialsSection, courseRights } from './teaching.js';
-import { takeForm, MODES, codeAllowed } from './attendance.js';
+import { takeForm, modeLabel, codeAllowed } from './attendance.js';
 import { dashboard } from './dashboard.js';
 import { wantExport, exportBar, exportResponse } from './export.js';
 import { tzOf, localNow, localStamp } from './tz.js';
@@ -52,8 +52,8 @@ export async function overview(ctx) {
     const { results: mine } = await env.DB.prepare(`SELECT c.*, (SELECT COUNT(*) FROM registrations r WHERE r.course_id = c.id) AS registered FROM courses c
       WHERE c.account_id = ? AND (c.lecturer_id = ? OR c.id IN (SELECT course_id FROM course_staff WHERE person_id = ? AND role = 'lecturer')) AND (? IS NULL OR c.semester_id = ?) ORDER BY c.code`)
       .bind(account.id, person.id, person.id, sem?.id ?? null, sem?.id ?? null).all();
-    parts.push(html`<h2>My courses</h2>${mine.length ? html`<table><tr><th>Course</th><th>Students</th><th></th></tr>${mine.map((c) => html`<tr><td>${c.code} · ${c.title}</td><td>${c.registered}</td>
-      <td><a class="btn small" href="/a/${account.slug}/courses/${c.id}#take">Take attendance</a> <a class="btn quiet small" href="/a/${account.slug}/courses/${c.id}">Course page</a></td></tr>`)}</table>` : html`<p class="muted">No courses assigned to you yet.</p>`}`);
+    parts.push(html`<h2>My courses</h2>${mine.length ? html`<table><tr><th>Course</th><th>Students</th><th><span class="vh">Actions</span></th></tr>${mine.map((c) => html`<tr><td>${c.code} · ${c.title}</td><td>${c.registered}</td>
+      <td><a class="btn small" href="/a/${account.slug}/courses/${c.id}?tab=attendance#take">Take attendance</a> <a class="btn quiet small" href="/a/${account.slug}/courses/${c.id}">Course page</a></td></tr>`)}</table>` : html`<p class="muted">No courses assigned to you yet.</p>`}`);
   }
 
   if (access.student) {
@@ -125,7 +125,7 @@ export async function semesters(ctx) {
   const { results } = await env.DB.prepare('SELECT * FROM semesters WHERE account_id = ? ORDER BY lectures_start DESC').bind(account.id).all();
   const edit = results.find((x) => x.id === Number(url.searchParams.get('edit')));
   return view(ctx, 'Semester dates', '/semester', html`<h1>Semester dates</h1>
-    ${results.length ? html`<table><tr><th>Semester</th>${DATE_FIELDS.map(([, l]) => html`<th>${l}</th>`)}<th>Registration</th><th>Units</th><th></th></tr>${results.map((s) => html`<tr><td>${s.session_label} · ${s.name}</td>${DATE_FIELDS.map(([k]) => html`<td>${fmtDate(s[k])}</td>`)}
+    ${results.length ? html`<table><tr><th>Semester</th>${DATE_FIELDS.map(([, l]) => html`<th>${l}</th>`)}<th>Registration</th><th>Units</th><th><span class="vh">Actions</span></th></tr>${results.map((s) => html`<tr><td>${s.session_label} · ${s.name}</td>${DATE_FIELDS.map(([k]) => html`<td>${fmtDate(s[k])}</td>`)}
       <td class="small">${s.reg_opens || s.reg_closes ? `${s.reg_opens ? fmtDate(s.reg_opens) : 'now'} – ${s.reg_closes ? fmtDate(s.reg_closes) : 'any time'}` : 'Any time'}</td><td>${s.min_units}–${s.max_units}</td>
       <td><a class="btn quiet small" href="?edit=${s.id}">Edit</a> <form class="inline" method="post"><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="${s.id}"><button class="quiet small">Delete</button></form></td></tr>`)}</table>` : html`<p class="muted">No semesters yet.</p>`}
     <h2>${edit ? `Edit ${edit.session_label} ${edit.name}` : 'Add a semester'}</h2>
@@ -251,7 +251,7 @@ export async function courses(ctx) {
       <div class="seg" role="tablist" aria-label="Level">${[['', 'All levels'], ...levels.map((l) => [String(l), String(l)])].map(([k, l]) => html`<a role="tab" aria-selected="${String(String(lvl || '') === k)}" class="${String(lvl || '') === k ? 'on' : ''}" href="${qs('level', k)}">${l}</a>`)}</div>
       ${access.student ? html`<div class="seg" role="tablist" aria-label="Show">${[['', 'All courses'], ['mine', 'My courses'], ['open', 'Can register']].map(([k, l]) => html`<a role="tab" aria-selected="${String(show === k)}" class="${show === k ? 'on' : ''}" href="${qs('show', k)}">${l}</a>`)}</div>` : ''}
     </div>
-    ${shown.length ? html`<table><tr><th>Code</th><th>Title</th><th>Type</th><th>Level</th><th>Units</th><th>Module leader</th><th>Lecturers</th><th>Registered</th>${access.student ? html`<th></th>` : ''}</tr>
+    ${shown.length ? html`<table><tr><th>Code</th><th>Title</th><th>Type</th><th>Level</th><th>Units</th><th>Module leader</th><th>Lecturers</th><th>Registered</th>${access.student ? html`<th><span class="vh">Actions</span></th>` : ''}</tr>
     ${shown.map((c) => html`<tr><td>${access.staff || mine.has(c.id) ? html`<a href="/a/${account.slug}/courses/${c.id}">${c.code}</a>` : c.code}</td><td>${c.title}</td><td><span class="cat cat-${c.category}" title="${CATEGORIES[c.category]}">${c.category}</span>${!access.student && c.byProgramme.length ? html`<div class="muted small">${c.byProgramme.map((r) => `${r.programme}: ${r.category}`).join('; ')}</div>` : ''}</td><td>${c.level}</td><td>${c.units}</td><td>${c.lecturer || html`<span class="muted">not assigned</span>`}</td><td class="small">${c.team || ''}</td><td>${c.registered}</td>
       ${access.student ? html`<td>${mine.has(c.id) ? (c.category === 'C' ? html`<span class="tag ok-tag" title="Compulsory courses cannot be dropped">Registered</span>` : html`<form class="inline" method="post"><input type="hidden" name="course_id" value="${c.id}"><button class="quiet small" name="action" value="drop">Deregister</button></form>`) : canReg(c) ? html`<form class="inline" method="post"><input type="hidden" name="course_id" value="${c.id}"><button class="small" name="action" value="register">Register</button></form>` : ''}</td>` : ''}</tr>`)}</table>
     <p class="muted small">C: compulsory (cannot be dropped) · E: elective (choose from a list) · O: optional. A course can have a different type for a programme.</p>` : html`<p class="muted">${list.length ? 'No courses match these filters.' : 'No courses yet.'}</p>`}
@@ -265,6 +265,9 @@ export async function courses(ctx) {
       <fieldset class="team"><legend>Moderators</legend>${ticks('moderators', staff)}</fieldset>
       <button>Add course</button></form>` : ''}`);
 }
+
+// A long course page is split into tabs; students see only Assessments and Materials.
+const COURSE_TABS = [['attendance', 'Attendance'], ['assessments', 'Assessments'], ['materials', 'Materials'], ['students', 'Students']];
 
 // One course: details, team, materials and assessments for everyone in it; attendance for staff.
 export async function courseDetail(ctx, courseId) {
@@ -283,18 +286,18 @@ export async function courseDetail(ctx, courseId) {
     const fd = await request.formData();
     const st = await env.DB.prepare('SELECT s.person_id, s.matric, s.level, p.name FROM students s JOIN people p ON p.id = s.person_id WHERE s.account_id = ? AND (s.matric = ? OR s.person_id = ?)')
       .bind(account.id, String(fd.get('matric') || '').trim().toUpperCase(), String(fd.get('person_id') || '')).first();
-    if (!st) return back(ctx, `/courses/${c.id}`, 'Error: no student with that matric number in this account.');
-    if (!access.manage && !access.has('course_coordinator') && !access.levels.includes(st.level)) return back(ctx, `/courses/${c.id}`, `Error: you advise ${access.levels.join(', ')} level; ${st.name} is at ${st.level} level.`);
+    if (!st) return back(ctx, `/courses/${c.id}?tab=students`, 'Error: no student with that matric number in this account.');
+    if (!access.manage && !access.has('course_coordinator') && !access.levels.includes(st.level)) return back(ctx, `/courses/${c.id}?tab=students`, `Error: you advise ${access.levels.join(', ')} level; ${st.name} is at ${st.level} level.`);
     if (fd.get('action') === 'unenrol') {
       await env.DB.prepare('DELETE FROM registrations WHERE course_id = ? AND person_id = ? AND account_id = ?').bind(c.id, st.person_id, account.id).run();
       await audit(env, account.id, person.id, 'registration.remove', `${c.code} ${st.matric}`);
-      return back(ctx, `/courses/${c.id}`, `${st.name} removed from ${c.code}.`);
+      return back(ctx, `/courses/${c.id}?tab=students`, `${st.name} removed from ${c.code}.`);
     }
     await env.DB.prepare('INSERT OR IGNORE INTO registrations (course_id, person_id, account_id) VALUES (?, ?, ?)').bind(c.id, st.person_id, account.id).run();
     await audit(env, account.id, person.id, 'registration.add', `${c.code} ${st.matric}`);
     const sem = c.semester_id ? await env.DB.prepare('SELECT max_units FROM semesters WHERE id = ?').bind(c.semester_id).first() : null;
     const u = sem ? (await env.DB.prepare('SELECT COALESCE(SUM(c.units), 0) AS u FROM registrations r JOIN courses c ON c.id = r.course_id WHERE r.account_id = ? AND r.person_id = ? AND c.semester_id = ?').bind(account.id, st.person_id, c.semester_id).first()).u : 0;
-    return back(ctx, `/courses/${c.id}`, `${st.name} registered for ${c.code}.${sem && u > sem.max_units ? ` Note: they now have ${u} units, above the usual ${sem.max_units}.` : ''}`);
+    return back(ctx, `/courses/${c.id}?tab=students`, `${st.name} registered for ${c.code}.${sem && u > sem.max_units ? ` Note: they now have ${u} units, above the usual ${sem.max_units}.` : ''}`);
   }
   if (request.method === 'POST') {
     need(canTeam, 'Only the HOD, an administrator or the module leader can change the teaching team.');
@@ -313,60 +316,77 @@ export async function courseDetail(ctx, courseId) {
     await saveTeam(env, account.id, c.id, fd, staff);
     return back(ctx, `/courses/${c.id}`, 'Teaching team saved.');
   }
-  const { results: asmts } = await env.DB.prepare(`SELECT id, kind, title, weight, due_at, published, released FROM assessments WHERE course_id = ? AND account_id = ? ${rights.view ? '' : 'AND published = 1'} ORDER BY COALESCE(due_at, '9999'), id`).bind(c.id, account.id).all();
-  const KIND = { quiz: 'Quiz', ca: 'CA', assignment: 'Assignment', exam: 'Exam' };
+  const tabs = access.staff ? COURSE_TABS : COURSE_TABS.filter(([k]) => k === 'materials' || k === 'assessments');
+  const tab = tabs.some(([k]) => k === url.searchParams.get('tab')) ? url.searchParams.get('tab') : tabs[0][0];
+  const base = `/a/${account.slug}/courses/${c.id}`;
+  const fx = access.staff ? wantExport(url) : null;
+  const listStudents = async () => (await env.DB.prepare(`SELECT p.id, p.name, p.email, s.matric, s.level, (SELECT COUNT(*) FROM checkins k JOIN meetings m ON m.id = k.meeting_id WHERE m.course_id = ? AND k.person_id = p.id) AS attended
+    FROM registrations r JOIN people p ON p.id = r.person_id LEFT JOIN students s ON s.person_id = p.id AND s.account_id = r.account_id
+    WHERE r.course_id = ? AND r.account_id = ? ORDER BY s.matric`).bind(c.id, c.id, account.id).all()).results;
+  const listMeetings = async () => (await env.DB.prepare('SELECT m.*, (SELECT COUNT(*) FROM checkins k WHERE k.meeting_id = m.id) AS present FROM meetings m WHERE m.course_id = ? AND m.account_id = ? ORDER BY m.opens_at DESC').bind(c.id, account.id).all()).results;
+  const rate = (n, total) => (total ? Math.round((n / total) * 100) : 0);
+  if (fx) {
+    // Class list, plus a grid of who came to which class.
+    const [students, meetings] = [await listStudents(), await listMeetings()];
+    const total = meetings.length;
+    const { results: ks } = await env.DB.prepare('SELECT k.meeting_id, k.person_id FROM checkins k JOIN meetings m ON m.id = k.meeting_id WHERE m.course_id = ? AND m.account_id = ?').bind(c.id, account.id).all();
+    const came = new Set(ks.map((k) => `${k.meeting_id}:${k.person_id}`));
+    const order = meetings.slice().reverse();
+    return exportResponse(fx, { filename: `${c.code}-class-list`, title: `${c.code} ${c.title}: class list and attendance`,
+      subtitle: `${account.name} · ${c.level} level · ${CATEGORIES[c.category] || ''} · ${students.length} students · ${total} classes`,
+      sheets: [
+        { name: 'Class list', columns: ['Matric', 'Name', 'Level', 'Email', 'Classes attended', 'Classes held', 'Attendance %'], rows: students.map((x) => [x.matric || '', x.name, x.level ?? null, x.email, x.attended, total, total ? rate(x.attended, total) : null]) },
+        fx === 'pdf' && order.length > 14 ? null : { name: 'Attendance grid', columns: ['Matric', 'Name', ...order.map((m) => m.opens_at.slice(5, 16).replace('T', ' '))],
+          rows: students.map((x) => [x.matric || '', x.name, ...order.map((m) => (came.has(`${m.id}:${x.id}`) ? 'P' : 'A'))]) },
+      ] });
+  }
+
   const byProg = (await programmeTypes(env, account.id)).get(c.id) || [];
-  const parts = [html`<p class="muted"><span class="cat cat-${c.category}">${c.category}</span> ${CATEGORIES[c.category]} · ${c.level} level · ${c.units} units${byProg.length ? html` · ${byProg.map((r) => `${r.programme}: ${r.category}`).join('; ')}` : ''}</p>
-    <div class="cards team-cards"><div class="card"><div class="k">Module leader</div><b>${c.lecturer || 'Not assigned'}</b></div>
-      <div class="card"><div class="k">Lecturers</div><b>${team.lecturers.map((p) => p.name).join(', ') || '–'}</b></div>
-      <div class="card"><div class="k">Moderators</div><b>${team.moderators.map((p) => p.name).join(', ') || '–'}</b></div></div>`];
+  const names = (list) => list.map((p) => p.name).join(', ');
+  const head = html`<p class="muted"><span class="cat cat-${c.category}">${c.category}</span> ${CATEGORIES[c.category]} · ${c.level} level · ${c.units} units${byProg.length ? html` · ${byProg.map((r) => `${r.programme}: ${r.category}`).join('; ')}` : ''}</p>
+    <dl class="team-line"><div><dt>Module leader</dt><dd>${c.lecturer || 'Not assigned'}</dd></div><div><dt>Lecturers</dt><dd>${names(team.lecturers) || '–'}</dd></div><div><dt>Moderators</dt><dd>${names(team.moderators) || '–'}</dd></div></dl>`;
+  let teamForm = '';
   if (canTeam) {
     const staff = await staffOf(env, account.id);
-    parts.push(html`<details class="addev"><summary class="btn quiet">Change the course type and teaching team</summary><form class="box wide" method="post">
+    teamForm = html`<details class="addev"><summary class="btn quiet small">${access.manage ? 'Change the course type and teaching team' : 'Change the teaching team'}</summary><form class="box wide" method="post">
       ${access.manage ? html`<label>Type<select name="category">${Object.entries(CATEGORIES).map(([k, l]) => html`<option value="${k}" ${k === c.category ? 'selected' : ''}>${k} · ${l}</option>`)}</select></label>
         <label>Different type for some programmes (one per line, e.g. “B.Sc. Mathematics: E”)<textarea name="programmes" rows="3">${formatProgrammeTypes(byProg)}</textarea></label>` : ''}
       ${access.manage ? html`<label>Module leader<select name="lecturer_id"><option value="">Not assigned</option>${staff.map((l) => html`<option value="${l.id}" ${l.id === c.lecturer_id ? 'selected' : ''}>${l.name}</option>`)}</select></label>` : ''}
       <fieldset class="team"><legend>Lecturers</legend>${ticks('lecturers', staff, new Set(team.lecturers.map((p) => p.id)))}</fieldset>
-      <fieldset class="team"><legend>Moderators</legend>${ticks('moderators', staff, new Set(team.moderators.map((p) => p.id)))}</fieldset><button>Save team</button></form></details>`);
+      <fieldset class="team"><legend>Moderators</legend>${ticks('moderators', staff, new Set(team.moderators.map((p) => p.id)))}</fieldset><button>Save team</button></form></details>`;
   }
-  parts.push(await materialsSection(ctx, c, rights));
-  parts.push(html`<h2>Assessments</h2>${asmts.length ? html`<div class="alist">${asmts.map((a) => html`<a class="card arow" href="/a/${account.slug}/assessments/${a.id}"><span class="kind k-${a.kind}">${KIND[a.kind]}</span>
+
+  let content;
+  if (tab === 'materials') content = await materialsSection(ctx, c, rights);
+  else if (tab === 'assessments') {
+    const { results: asmts } = await env.DB.prepare(`SELECT id, kind, title, weight, due_at, published, released FROM assessments WHERE course_id = ? AND account_id = ? ${rights.view ? '' : 'AND published = 1'} ORDER BY COALESCE(due_at, '9999'), id`).bind(c.id, account.id).all();
+    const KIND = { quiz: 'Quiz', ca: 'CA', assignment: 'Assignment', exam: 'Exam' };
+    content = html`${asmts.length ? html`<div class="alist">${asmts.map((a) => html`<a class="card arow" href="/a/${account.slug}/assessments/${a.id}"><span class="kind k-${a.kind}">${KIND[a.kind]}</span>
     <span class="t"><b>${a.title}</b><small>${a.weight}% of the course${a.due_at ? ` · due ${fmtDate(a.due_at.slice(0, 10))}` : ''}</small></span>${rights.view ? html`<span class="tag">${a.released ? 'Released' : a.published ? 'Published' : 'Draft'}</span>` : ''}</a>`)}</div>` : html`<p class="muted">None yet.</p>`}
-    ${rights.teach ? html`<p><a class="btn quiet" href="/a/${account.slug}/assessments">New assessment</a></p>` : ''}`);
-  if (access.staff) {
-    const { results: meetings } = await env.DB.prepare('SELECT m.*, (SELECT COUNT(*) FROM checkins k WHERE k.meeting_id = m.id) AS present FROM meetings m WHERE m.course_id = ? AND m.account_id = ? ORDER BY m.opens_at DESC').bind(c.id, account.id).all();
-    const { results: students } = await env.DB.prepare(`SELECT p.id, p.name, p.email, s.matric, s.level, (SELECT COUNT(*) FROM checkins k JOIN meetings m ON m.id = k.meeting_id WHERE m.course_id = ? AND k.person_id = p.id) AS attended
-      FROM registrations r JOIN people p ON p.id = r.person_id LEFT JOIN students s ON s.person_id = p.id AND s.account_id = r.account_id
-      WHERE r.course_id = ? AND r.account_id = ? ORDER BY s.matric`).bind(c.id, c.id, account.id).all();
-    const total = meetings.length;
-    const pct = (n) => (total ? Math.round((n / total) * 100) : 0);
-    const fx = wantExport(url);
-    if (fx) {
-      // Class list, plus a grid of who came to which class.
-      const { results: ks } = await env.DB.prepare('SELECT k.meeting_id, k.person_id FROM checkins k JOIN meetings m ON m.id = k.meeting_id WHERE m.course_id = ? AND m.account_id = ?').bind(c.id, account.id).all();
-      const came = new Set(ks.map((k) => `${k.meeting_id}:${k.person_id}`));
-      const order = meetings.slice().reverse();
-      return exportResponse(fx, { filename: `${c.code}-class-list`, title: `${c.code} ${c.title}: class list and attendance`,
-        subtitle: `${account.name} · ${c.level} level · ${CATEGORIES[c.category] || ''} · ${students.length} students · ${total} classes`,
-        sheets: [
-          { name: 'Class list', columns: ['Matric', 'Name', 'Level', 'Email', 'Classes attended', 'Classes held', 'Attendance %'], rows: students.map((x) => [x.matric || '', x.name, x.level ?? null, x.email, x.attended, total, total ? pct(x.attended) : null]) },
-          fx === 'pdf' && order.length > 14 ? null : { name: 'Attendance grid', columns: ['Matric', 'Name', ...order.map((m) => m.opens_at.slice(5, 16).replace('T', ' '))],
-            rows: students.map((x) => [x.matric || '', x.name, ...order.map((m) => (came.has(`${m.id}:${x.id}`) ? 'P' : 'A'))]) },
-        ] });
-    }
-    parts.push(html`${rights.teach ? html`<h2 id="take">Take attendance</h2>${takeForm(account, c, students.length)}` : ''}
-    <h2>Attendance (${total} class${total === 1 ? '' : 'es'})</h2>
+    ${rights.teach ? html`<p><a class="btn quiet" href="/a/${account.slug}/assessments">New assessment</a></p>` : ''}`;
+  } else if (tab === 'students') {
+    const students = await listStudents();
+    const total = (await env.DB.prepare('SELECT COUNT(*) AS n FROM meetings WHERE course_id = ? AND account_id = ?').bind(c.id, account.id).first()).n;
+    // The course's lecturers and the department's managers may change a student's phone; lecturers only while the semester runs.
+    const phones = access.manage || (rights.teach && !(await env.DB.prepare('SELECT 1 FROM semesters WHERE id = ? AND account_id = ? AND results_due < ?').bind(c.semester_id ?? null, account.id, new Date().toISOString().slice(0, 10)).first()));
+    content = html`<p class="muted">${students.length} student${students.length === 1 ? '' : 's'} · ${total} class${total === 1 ? '' : 'es'} so far</p>
     ${students.length ? exportBar(url, 'Download class list') : ''}
     ${canEnrol ? html`<details class="addev"><summary class="btn quiet">Add or remove a student (late registration)</summary><form class="box" method="post">
       <label>Matric number<input name="matric" required autocapitalize="characters" placeholder="CSC/2024/001"></label>
       <p class="muted small">For changes after registration closes, or above the unit limit. Every change is recorded.</p>
       <div class="row"><button name="action" value="enrol">Register for ${c.code}</button><button class="quiet" name="action" value="unenrol">Remove from ${c.code}</button></div></form></details>` : ''}
-    ${students.length ? html`<table><tr><th>Matric</th><th>Name</th><th>Attended</th><th>Rate</th></tr>${students.map((s) => html`<tr><td>${s.matric || ''}</td><td>${s.name}</td><td>${s.attended} of ${total}</td><td class="${total && pct(s.attended) < 75 ? 'bad' : ''}">${pct(s.attended)}%</td></tr>`)}</table>
-      <p class="muted">Red: below the 75% usually needed to sit the exam.</p>` : html`<p class="muted">No students registered.</p>`}
-    <h2>Classes</h2>${meetings.length ? html`<table><tr><th>Date</th><th>How</th><th>Code</th><th>Present</th><th></th></tr>${meetings.map((m) => html`<tr><td>${localStamp(m.opens_at, tzOf(account))}</td><td>${MODES[m.mode] || 'Typed code'}</td><td>${m.mode === 'manual' || !m.code_ok ? '–' : m.code}</td><td>${m.present} of ${students.length}</td>
-      <td><a class="btn quiet small" href="/a/${account.slug}/meetings/${m.id}">Register</a></td></tr>`)}</table>` : html`<p class="muted">None yet.</p>`}`);
+    ${students.length ? html`<table><tr><th>Matric</th><th>Name</th><th>Attended</th><th>Rate</th>${phones ? html`<th>Phone</th>` : ''}</tr>${students.map((s) => html`<tr><td>${s.matric || ''}</td><td>${s.name}</td><td>${s.attended} of ${total}</td><td class="${total && rate(s.attended, total) < 75 ? 'bad' : ''}">${rate(s.attended, total)}%</td>${phones ? html`<td>${s.matric ? html`<a href="/a/${account.slug}/phones?student=${s.id}" aria-label="View the check-in phone of ${s.name}">View</a>` : ''}</td>` : ''}</tr>`)}</table>
+      <p class="muted">Red: below the 75% usually needed to sit the exam.</p>` : html`<p class="muted">No students registered.</p>`}`;
+  } else {
+    const meetings = await listMeetings();
+    const n = (await env.DB.prepare('SELECT COUNT(*) AS n FROM registrations WHERE course_id = ? AND account_id = ?').bind(c.id, account.id).first()).n;
+    content = html`${rights.teach ? html`<h2 id="take">Take attendance</h2>${takeForm(account, c, n)}` : ''}
+    <h2>Classes so far (${meetings.length})</h2>${n ? exportBar(url, 'Download class list and attendance') : ''}${meetings.length ? html`<table><tr><th>Date</th><th>How</th><th>Code</th><th>Present</th><th>Register</th></tr>${meetings.map((m) => html`<tr><td>${localStamp(m.opens_at, tzOf(account))}</td><td>${modeLabel(m)}</td><td>${m.mode === 'manual' || !m.code_ok ? '–' : m.code}</td><td>${m.present} of ${n}</td>
+      <td><a class="btn quiet small" href="/a/${account.slug}/meetings/${m.id}" aria-label="Open the register for ${localStamp(m.opens_at, tzOf(account))}">Open</a></td></tr>`)}</table>` : html`<p class="muted">None yet.</p>`}`;
   }
-  return view(ctx, c.code, '/courses', html`<p class="crumbs"><a href="/a/${account.slug}/courses">Courses</a></p><h1>${c.code} · ${c.title}</h1>${parts}`);
+  return view(ctx, c.code, '/courses', html`<p class="crumbs"><a href="/a/${account.slug}/courses">Courses</a></p><h1>${c.code} · ${c.title}</h1>${head}${teamForm}
+    <nav class="seg tabs" aria-label="Course sections">${tabs.map(([k, label]) => html`<a href="${base}?tab=${k}" class="${k === tab ? 'on' : ''}" ${k === tab ? raw('aria-current="page"') : ''}>${label}</a>`)}</nav>
+    <section aria-label="${tabs.find(([k]) => k === tab)[1]}">${content}</section>`);
 }
 
 // A lecturer of the course opens a check-in window for one class.
@@ -439,7 +459,7 @@ export async function timetable(ctx) {
   return view(ctx, 'Timetable', '/timetable', html`<h1>Timetable${sem ? html` <span class="muted" style="font-size:15px">· ${sem.name}</span>` : ''}</h1>
     ${clashes.length ? html`<div class="note err"><strong>${clashes.length} clash${clashes.length === 1 ? '' : 'es'} found:</strong> ${clashes.map((c) => html`<div>${DAYS[c.a.day]} ${fmtTime(Math.max(c.a.start_min, c.b.start_min))}: ${describeClash(c)}</div>`)}</div>` : html`<p class="good">No clashes.</p>`}
     <p>Level: <a href="?">all</a> ${[...new Set(all.map((s) => s.level))].sort((a, b) => a - b).map((l) => html` · <a href="?level=${l}" ${level === l ? 'style="font-weight:700"' : ''}>${l}</a>`)} · <a href="/a/${account.slug}/calendar?view=week">See it as a week on the calendar</a></p>
-    ${byDay.length ? byDay.map(([d, s]) => html`<h2>${DAYS[d]}</h2><table><tr><th>Time</th><th>Course</th><th>Level</th><th>Venue</th><th>Seats</th><th>Lecturer</th>${access.manage ? html`<th></th>` : ''}</tr>
+    ${byDay.length ? byDay.map(([d, s]) => html`<h2>${DAYS[d]}</h2><table><tr><th>Time</th><th>Course</th><th>Level</th><th>Venue</th><th>Seats</th><th>Lecturer</th>${access.manage ? html`<th><span class="vh">Actions</span></th>` : ''}</tr>
       ${s.map((x) => html`<tr><td>${fmtTime(x.start_min)}–${fmtTime(x.end_min)}${x.on_date ? html`<br><span class="tag">${fmtDate(x.on_date)} only</span>` : ''}</td><td>${x.code} · ${x.title}</td><td>${x.level}</td><td>${x.venue}</td>
       <td class="${x.seats && x.capacity && x.seats > x.capacity ? 'bad' : ''}">${x.seats ? `${x.seats} needed` : ''}${x.capacity ? html`<span class="muted small">${x.seats ? ' · ' : ''}${x.capacity} in room</span>` : ''}</td><td>${x.lecturer || ''}</td>
       ${access.manage ? html`<td><form class="inline" method="post"><input type="hidden" name="action" value="delete"><input type="hidden" name="slot_id" value="${x.id}"><button class="quiet">Remove</button></form></td>` : ''}</tr>`)}</table>`) : html`<p class="muted">No classes on the timetable yet.</p>`}
@@ -529,9 +549,9 @@ export async function people(ctx) {
   return view(ctx, 'People', '/people', html`<h1>People</h1><p>Join code: <strong>${account.join_code}</strong> · people enter it at <a href="/join">/join</a> and choose student, teacher, HOD or administrator.</p>
     <h2>Waiting for approval</h2>
     <p class="muted">${access.manage ? 'Lecturers approve students; the HOD or an administrator approves lecturers; only an administrator approves a new HOD or administrator.' : 'As a lecturer you approve students who ask to join.'}</p>
-    ${pending.length ? html`<table><tr><th>Name</th><th>Email</th><th>As</th><th>Matric · level</th><th></th></tr>${pending.map((j) => html`<tr><td>${j.name}</td><td>${j.email}${domainMatch(j.email) ? html` <span class="tag">domain matches</span>` : ''}</td><td>${asLabel[j.role] || j.role}</td><td>${j.matric ? `${j.matric} · ${j.level}` : ''}</td>
+    ${pending.length ? html`<table><tr><th>Name</th><th>Email</th><th>As</th><th>Matric · level</th><th><span class="vh">Actions</span></th></tr>${pending.map((j) => html`<tr><td>${j.name}</td><td>${j.email}${domainMatch(j.email) ? html` <span class="tag">domain matches</span>` : ''}</td><td>${asLabel[j.role] || j.role}</td><td>${j.matric ? `${j.matric} · ${j.level}` : ''}</td>
       <td>${canApprove(access, j.role) ? html`<form class="inline" method="post"><input type="hidden" name="request_id" value="${j.id}"><button name="action" value="approve">Approve</button> <button class="quiet" name="action" value="reject">Reject</button></form>` : html`<span class="muted">An administrator approves this</span>`}</td></tr>`)}</table>` : html`<p class="muted">No requests waiting.</p>`}
-    ${access.manage ? html`<h2>Staff and roles</h2><table><tr><th>Name</th><th>Email</th><th>Phone</th><th>Role</th><th></th></tr>${staff.map((s) => html`<tr><td>${s.name}</td><td>${s.email}</td><td>${s.phone || ''}</td><td>${ROLE_LABELS[s.role]}${s.scope ? ` (${s.scope} level)` : ''}</td>
+    ${access.manage ? html`<h2>Staff and roles</h2><table><tr><th>Name</th><th>Email</th><th>Phone</th><th>Role</th><th><span class="vh">Actions</span></th></tr>${staff.map((s) => html`<tr><td>${s.name}</td><td>${s.email}</td><td>${s.phone || ''}</td><td>${ROLE_LABELS[s.role]}${s.scope ? ` (${s.scope} level)` : ''}</td>
       <td><form class="inline" method="post"><input type="hidden" name="role_id" value="${s.id}"><input type="hidden" name="person_id" value="${s.person_id}"><input type="hidden" name="role" value="${s.role}"><button class="quiet" name="action" value="remove">Remove</button></form></td></tr>`)}</table>
     <h2>Add staff</h2><form class="box" method="post"><input type="hidden" name="action" value="role">
       <div class="row"><label>Email (their Google account)<input type="email" name="email" required></label><label>Name<input name="name"></label><label>Phone (optional)<input type="tel" name="phone" placeholder="+234 803 123 4567"></label></div>

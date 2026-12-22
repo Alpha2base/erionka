@@ -97,7 +97,7 @@ export async function privacyPage(ctx, slug = null) {
       ${acc.privacy_notice ? paragraphs(acc.privacy_notice) : html`<p class="muted">This account has not published its own notice yet. The platform notice applies:</p>${paragraphs(platform)}`}
       ${acc.privacy_notice ? html`<h2>The platform</h2>${paragraphs(platform)}` : ''}${PHONE_PRIVACY}` });
   }
-  return page({ title: 'Privacy', person, body: html`<h1>Privacy</h1>${paragraphs(platform)}${PHONE_PRIVACY}
+  return page({ title: 'Privacy', description: 'What Erionka records, why, who sees it and how long it is kept. Your fingerprint and face never leave your phone.', person, body: html`<h1>Privacy</h1>${paragraphs(platform)}${PHONE_PRIVACY}
     ${(await platformPrivacy(env)) ? '' : html`<p class="muted">Pilot notice: this is a pilot. The full privacy policy will be published here before any real department's data is added.</p>`}` });
 }
 
@@ -190,7 +190,7 @@ export async function joiners(ctx) {
     WHERE r.account_id = ? AND r.review IS NOT NULL ORDER BY r.review, r.joined_at DESC`).bind(account.id).all();
   const list = results.filter((r) => mine(r.course_id));
   const tz = tzOf(account);
-  const table = (rows) => html`<table><tr><th></th><th>Student</th><th>Matric</th><th>Level</th><th>Course</th><th>Joined</th></tr>
+  const table = (rows) => html`<table><tr><th><span class="vh">Select</span></th><th>Student</th><th>Matric</th><th>Level</th><th>Course</th><th>Joined</th></tr>
     ${rows.map((r) => html`<tr><td><input type="checkbox" name="pick" value="${r.course_id}:${r.person_id}" aria-label="Select ${r.name}"></td><td>${r.name}<div class="muted small">${r.email}</div></td><td>${r.matric || ''}</td><td>${r.level || ''}</td><td>${r.code}</td>
       <td class="small">${r.joined_at ? `${fmtDate(localDate(r.joined_at, tz))} ${localTime(r.joined_at, tz)}` : ''}</td></tr>`)}</table>`;
   const actions = html`<p><button name="action" value="confirm">Confirm as students</button> <button class="quiet" name="action" value="pending">Keep pending</button> <button class="quiet" name="action" value="remove">Remove from course</button></p>`;

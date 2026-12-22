@@ -1,5 +1,5 @@
 // Taking attendance for one class. The lecturer picks how:
-//   - QR: the rotating code on the projector (qr.js), with a typed code as fallback;
+//   - QR: a code on the projector (qr.js) that changes every 10 seconds, or a fixed one, with a typed code as fallback;
 //   - typed code only: a 6-character code shown on screen, typed at /checkin;
 //   - by hand: a register the lecturer ticks.
 // Every class, however it was taken, has a register page where the lecturer can mark students present or absent by hand.
@@ -13,9 +13,10 @@ import { courseRights } from './teaching.js';
 import { tzOf, tzShort, toLocalInput, fromLocalInput, localTime, localDate } from './tz.js';
 
 const need = (ok, msg = 'You do not have access to this page.') => { if (!ok) throw new HttpError(403, msg); };
-const go = (ctx, path, msg) => redirect(`/a/${ctx.account.slug}${path}${msg ? `?msg=${encodeURIComponent(msg)}` : ''}`);
+const go = (ctx, path, msg) => redirect(`/a/${ctx.account.slug}${path}${msg ? `${path.includes('?') ? '&' : '?'}msg=${encodeURIComponent(msg)}` : ''}`);
 export const METHODS = { scan: 'Scanned QR', code: 'Typed code', manual: 'Marked by hand' };
 export const MODES = { qr: 'QR code', code: 'Typed code', manual: 'Register by hand' };
+export const modeLabel = (m) => (m.qr_static ? 'Fixed QR code' : MODES[m.mode] || 'Typed code');
 const DURATIONS = [5, 10, 15, 20, 30, 45, 60];
 
 async function courseFor(ctx, courseId) {
@@ -43,12 +44,12 @@ export async function codeSettings(ctx, courseId) {
   const c = await courseFor(ctx, courseId);
   const f = await form(request);
   const days = Number(f.days), small = Number(f.small || 0);
-  if (f.days !== 'keep' && !CODE_DAYS.includes(days)) return go(ctx, `/courses/${c.id}`, 'Error: choose for how many days.');
-  if (!Number.isInteger(small) || small < 0 || small > 100) return go(ctx, `/courses/${c.id}`, 'Error: a small class has 100 students or fewer.');
+  if (f.days !== 'keep' && !CODE_DAYS.includes(days)) return go(ctx, `/courses/${c.id}?tab=attendance`, 'Error: choose for how many days.');
+  if (!Number.isInteger(small) || small < 0 || small > 100) return go(ctx, `/courses/${c.id}?tab=attendance`, 'Error: a small class has 100 students or fewer.');
   const until = f.days === 'keep' ? c.code_until : days ? new Date(Date.now() + days * 864e5).toISOString() : null;
   await env.DB.prepare('UPDATE courses SET code_until = ?, code_small = ? WHERE id = ? AND account_id = ?').bind(until, small, c.id, account.id).run();
   await audit(env, account.id, person.id, 'codes.course', `${c.code}: until ${until || 'off'}, small class ${small || 'off'}`);
-  return go(ctx, `/courses/${c.id}`, until && until > nowIso() ? `Typed codes are on for ${c.code} until ${fmtDate(localDate(until, tzOf(account)))}.` : small ? `Typed codes are on for ${c.code} while it has ${small} students or fewer.` : `Typed codes are off for ${c.code}. Students scan the QR code.`);
+  return go(ctx, `/courses/${c.id}?tab=attendance`, until && until > nowIso() ? `Typed codes are on for ${c.code} until ${fmtDate(localDate(until, tzOf(account)))}.` : small ? `Typed codes are on for ${c.code} while it has ${small} students or fewer.` : `Typed codes are off for ${c.code}. Students scan the QR code.`);
 }
 
 // POST /meetings/<id>/code: turn the typed code on or off for a class that is open now.
@@ -71,7 +72,8 @@ export function takeForm(account, course, students = 0) {
   const local = toLocalInput(new Date().toISOString(), tz);   // in the account's time zone
   return html`<form class="box wide take" method="post" action="/a/${account.slug}/courses/${course.id}/attendance">
     <fieldset class="how"><legend>How do students check in?</legend>
-      <label class="opt"><input type="radio" name="mode" value="qr" checked> <span><b>Scan the QR code</b><small>A moving code on the projector. Students who secured their phone unlock it to check in.</small></span></label>
+      <label class="opt"><input type="radio" name="mode" value="qr" checked> <span><b>Changing QR code</b><small>Changes every 10 seconds, so a photo sent to a friend soon stops working. The safest way.</small></span></label>
+      <label class="opt"><input type="radio" name="mode" value="fixed"> <span><b>Fixed QR code</b><small>Stays the same until check-in closes. Easier to scan on a slow phone, but a photo of it works for anyone it is sent to.</small></span></label>
       <label class="opt"><input type="radio" name="mode" value="code"> <span><b>Type a code</b><small>A 6-character code on screen; students type it at the check-in page.</small></span></label>
       <label class="opt"><input type="radio" name="mode" value="manual"> <span><b>Mark by hand</b><small>Tick names on a register. Works with no phones and no internet in the hall.</small></span></label>
     </fieldset>
@@ -96,7 +98,7 @@ export async function takeAttendance(ctx, courseId) {
     // datetime-local is in the account's time zone.
     const typed = fromLocalInput(f.when, tzOf(account));
     const t = typed ? new Date(typed) : new Date();
-    if (Number.isNaN(t.getTime()) || t > new Date(Date.now() + 864e5)) return go(ctx, `/courses/${c.id}`, 'Error: choose the date and time of the class.');
+    if (Number.isNaN(t.getTime()) || t > new Date(Date.now() + 864e5)) return go(ctx, `/courses/${c.id}?tab=attendance`, 'Error: choose the date and time of the class.');
     const at = t.toISOString();
     const r = await env.DB.prepare("INSERT INTO meetings (account_id, course_id, code, opens_at, closes_at, created_by, created_at, mode) VALUES (?, ?, '-', ?, ?, ?, ?, 'manual')")
       .bind(account.id, c.id, at, at, person.id, nowIso()).run();
@@ -110,7 +112,7 @@ export async function takeAttendance(ctx, courseId) {
       .bind(account.id, c.id, code, now.toISOString(), new Date(now.getTime() + minutes * 60e3).toISOString(), person.id, now.toISOString()).run();
     return go(ctx, `/meetings/${r.meta.last_row_id}`);
   }
-  return openQr(ctx, c, minutes, f.code_too === '1');
+  return openQr(ctx, c, minutes, f.code_too === '1', f.mode === 'fixed');
 }
 
 // The register for one class: who is present and how, with marking by hand.
@@ -160,15 +162,15 @@ export async function register(ctx, mid) {
   const how = (s) => s.method ? METHODS[s.method] : s.device ? METHODS.scan : s.at ? METHODS.code : '';
   const fx = wantExport(url);
   if (fx) return exportResponse(fx, { filename: `${m.course_code}-register-${m.opens_at.slice(0, 10)}`, title: `${m.course_code} register, ${fmtDate(localDate(m.opens_at, tz))} ${localTime(m.opens_at, tz)} ${tzShort(tz)}`,
-    subtitle: `${m.course_title} · ${account.name} · ${MODES[m.mode] || 'Typed code'} · ${present} of ${list.length} present`,
+    subtitle: `${m.course_title} · ${account.name} · ${modeLabel(m)} · ${present} of ${list.length} present`,
     sheets: [{ name: 'Register', columns: ['Matric', 'Name', 'Present', 'How', 'Phone unlocked', 'Marked by', `Time (${tzShort(tz)})`, 'Sent offline'],
       rows: list.map((s) => [s.matric || '', s.name, s.at ? 'Present' : 'Absent', how(s), s.passkey_id ? 'Yes' : '', s.marked_by_name || '', s.at ? localTime(s.at, tz) : '', s.offline ? 'Yes' : '']) }] });
   const q = (url.searchParams.get('q') || '').trim().toLowerCase();
   const shown = q ? list.filter((s) => `${s.name} ${s.matric || ''}`.toLowerCase().includes(q)) : list;
   const host = new URL(request.url).host;
-  const body = html`<p class="crumbs"><a href="/a/${account.slug}/courses/${m.course_id}">${m.course_code}</a> › Register</p>
+  const body = html`<p class="crumbs"><a href="/a/${account.slug}/courses/${m.course_id}?tab=attendance">${m.course_code}</a> › Register</p>
     <div class="cal-bar"><h1>${m.course_code} · ${fmtDate(localDate(m.opens_at, tz))} ${localTime(m.opens_at, tz)} ${tzShort(tz)}</h1>
-      <span class="tag">${MODES[m.mode] || 'Typed code'}</span></div>
+      <span class="tag">${modeLabel(m)}</span></div>
     ${open && m.mode === 'code' ? html`<div class="card codeboard"><div class="k">Go to <b>${host}/checkin</b> and type</div><div class="bigcode">${m.code}</div>
       <div class="k">Open until ${localTime(m.closes_at, tz)} ${tzShort(tz)}. Reload this page to see who has checked in.</div></div>` : ''}
     ${open && m.mode === 'qr' ? html`<p><a class="btn" href="/a/${account.slug}/meetings/${m.id}/live">Show the QR code on the projector</a></p>

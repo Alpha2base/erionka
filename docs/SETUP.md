@@ -12,7 +12,7 @@ Everything here is free: a Cloudflare account on the free plan, a Google Cloud p
    - `CLOUDFLARE_ACCOUNT_ID` = the account ID
 5. Run the workflow: Actions → "Test and deploy" → Run workflow (or push to `main`).
 
-The first run creates the `erionka` database (Western Europe, the nearest region to Nigeria), applies the migrations and deploys. The address appears in the log, like `https://erionka.<your-subdomain>.workers.dev`. Open `/demo` there.
+The first run creates the `erionka` database (Western Europe, the nearest region to Nigeria), applies the migrations and deploys. The address appears in the log, like `https://erionka.<your-subdomain>.workers.dev`. Once `OWNER_EMAILS` is set, sign in with that account and open `/demo`.
 
 Until the two secrets exist, pushes still run the tests; the deploy step is skipped with a warning.
 

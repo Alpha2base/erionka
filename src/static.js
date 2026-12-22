@@ -85,6 +85,11 @@ export const APP_JS = `
     document.querySelectorAll('[data-tick]').forEach(function (b) { b.addEventListener('click', function () { boxes.forEach(function (x) { x.checked = b.dataset.tick === '1'; }); count(); }); });
     boxes.forEach(function (b) { b.addEventListener('change', count); });
   }
+  // On a phone the menu is one sideways row: show the current page's item.
+  var on = document.querySelector('nav.side a.on'), side = on && on.closest('nav');
+  if (side && side.scrollWidth > side.clientWidth) side.scrollLeft = on.getBoundingClientRect().left - side.getBoundingClientRect().left - 40;
+  // Wide tables scroll sideways on a phone: let the keyboard reach the ones with nothing to focus inside.
+  document.querySelectorAll('main table').forEach(function (t) { if (t.scrollWidth > t.clientWidth + 1 && !t.querySelector('a,button,input,select')) t.tabIndex = 0; });
   // Back: return to the previous page when it was on this site; otherwise follow the link (up to the section).
   document.querySelectorAll('a[data-back]').forEach(function (a) {
     a.addEventListener('click', function (e) {

@@ -4,7 +4,7 @@ import { html, raw, LEVEL_HINTS } from './util.js';
 import { PALETTE_CSS } from './palettes.js';
 
 const CSS = `
-:root{--ink:#101a2b;--muted:#5b6678;--line:rgba(16,26,43,.1);--bg:#eef1f8;--card:rgba(255,255,255,.78);--solid:#fff;--accent:#3b5bfd;--accent2:#7c3aed;--deep:#2a3fb8;--g1:#7c9bff;--g2:#d9a8ff;--glow:rgba(59,91,253,.35);--good:#14915a;--warn:#9a6700;--bad:#d92d3a;
+:root{--ink:#101a2b;--muted:#5b6678;--line:rgba(16,26,43,.1);--bg:#eef1f8;--card:rgba(255,255,255,.78);--solid:#fff;--accent:#3b5bfd;--accent2:#7c3aed;--deep:#2a3fb8;--g1:#7c9bff;--g2:#d9a8ff;--glow:rgba(59,91,253,.35);--good:#0f7a4b;--warn:#9a6700;--bad:#d92d3a;
 --shadow:0 1px 0 rgba(255,255,255,.9) inset,0 10px 30px -12px rgba(16,26,43,.25),0 2px 6px -2px rgba(16,26,43,.08);--lift:0 1px 0 rgba(255,255,255,.9) inset,0 24px 50px -18px rgba(40,50,120,.4),0 6px 14px -6px rgba(16,26,43,.15);--r:16px;--ease:cubic-bezier(.2,.9,.25,1.1)}
 @media (prefers-color-scheme:dark){:root{--ink:#e9ecff;--muted:#9aa3c7;--line:rgba(255,255,255,.1);--bg:#0a0f24;--card:rgba(22,29,62,.72);--solid:#141b3d;--accent:#7c8cff;--accent2:#c084fc;--glow:rgba(124,140,255,.4);--good:#3ddc97;--bad:#ff6b7d;
 --shadow:0 1px 0 rgba(255,255,255,.06) inset,0 12px 30px -12px rgba(0,0,0,.6);--lift:0 1px 0 rgba(255,255,255,.08) inset,0 26px 60px -20px rgba(0,0,0,.75),0 0 0 1px rgba(124,140,255,.25)}}
@@ -28,10 +28,14 @@ nav.side a{position:relative;display:block;padding:9px 14px;margin:2px 0;border-
 nav.side a:hover{color:var(--ink);background:var(--card);transform:translateZ(18px) translateX(3px)}
 nav.side a.on{color:var(--ink);font-weight:650;background:var(--solid);box-shadow:var(--shadow)}
 nav.side a.on::before{content:"";position:absolute;left:4px;top:25%;bottom:25%;width:3px;border-radius:3px;background:linear-gradient(var(--accent),var(--accent2));box-shadow:0 0 10px var(--glow)}
+nav.side .group+.group{margin-top:12px}nav.side .group>b{display:block;padding:0 14px 2px;font-size:11px;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);font-weight:700}
+.grouped a{padding-top:7px;padding-bottom:7px}
+.skip{position:absolute;left:12px;top:-60px;z-index:50;padding:10px 16px;border-radius:0 0 12px 12px;background:var(--solid);color:var(--accent);font-weight:700;box-shadow:var(--lift)}.skip:focus{top:0}main:focus{outline:0}
+.team-line{display:flex;flex-wrap:wrap;gap:4px 22px;margin:0 0 12px;font-size:14px}.team-line div{display:flex;gap:6px}.team-line dt{color:var(--muted)}.team-line dd{margin:0;font-weight:600}
 main{flex:1;padding:20px 18px 48px;min-width:0}
 main>*{animation:enter .6s var(--ease) both}main>*:nth-child(2){animation-delay:.05s}main>*:nth-child(3){animation-delay:.1s}main>*:nth-child(4){animation-delay:.15s}main>*:nth-child(n+5){animation-delay:.2s}
 @keyframes enter{from{opacity:0;transform:translateY(16px) rotateX(-8deg);transform-origin:top}}
-@media (max-width:720px){.wrap{display:block}nav.side{position:static;width:auto;display:flex;gap:4px;overflow-x:auto;padding:10px;scrollbar-width:none}nav.side a{white-space:nowrap}nav.side a.on::before{left:25%;right:25%;top:auto;bottom:3px;width:auto;height:3px}}
+@media (max-width:720px){.wrap{display:block}nav.side{position:static;width:auto;display:flex;gap:4px;overflow-x:auto;padding:10px;scrollbar-width:none}nav.side a{white-space:nowrap}nav.side .group{display:flex;gap:4px;align-items:center}nav.side .group+.group{margin:0;padding-left:8px;border-left:1px solid var(--line)}nav.side .group>b{padding:0 4px}nav.side a.on::before{left:25%;right:25%;top:auto;bottom:3px;width:auto;height:3px}}
 h1{font-size:clamp(24px,3vw,30px);letter-spacing:-.025em;margin:4px 0 14px}h2{font-size:18px;letter-spacing:-.01em;margin:28px 0 10px}
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin:14px 0;perspective:900px}
 .card,[data-tilt]{--rx:0deg;--ry:0deg;--mx:50%;--my:50%;transform:rotateX(var(--rx)) rotateY(var(--ry));transform-style:preserve-3d;transition:transform .45s var(--ease),box-shadow .3s}
@@ -59,6 +63,7 @@ button.quiet:active,.btn.quiet:active{box-shadow:0 0 0 1px var(--accent) inset}
 .ripple{position:absolute;border-radius:50%;transform:scale(0);background:rgba(255,255,255,.5);animation:ripple .6s ease-out;pointer-events:none}@keyframes ripple{to{transform:scale(4);opacity:0}}
 form.inline{display:inline}
 .note{background:rgba(255,196,60,.14);border:1px solid rgba(240,180,40,.45);border-radius:14px;padding:12px 14px;margin:14px 0;backdrop-filter:blur(10px)}.err{background:rgba(217,45,58,.1);border-color:rgba(217,45,58,.4)}.ok{background:rgba(20,145,90,.1);border-color:rgba(20,145,90,.4)}
+.note a:not(.btn){color:color-mix(in srgb,var(--accent) 75%,var(--ink))}.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .muted{color:var(--muted)}.bad{color:var(--bad);font-weight:600}.good{color:var(--good)}.tag{font-size:12px;border:1px solid var(--line);border-radius:10px;padding:1px 8px;color:var(--muted);background:var(--card)}
 .code{font:700 28px/1.2 ui-monospace,Menlo,monospace;letter-spacing:4px}
 .reveal{opacity:0;transform:translateY(28px) rotateX(-12deg);transition:opacity .7s var(--ease),transform .7s var(--ease)}.reveal.in{opacity:1;transform:none}
@@ -132,7 +137,7 @@ form.box.wide{max-width:820px}fieldset{border:0;padding:0;margin:0;min-width:0;d
 .seg a{padding:6px 14px;border-radius:9px;text-decoration:none;color:var(--muted);font-weight:600;font-size:14px;transition:background .2s,color .2s}
 .seg a.on{background:linear-gradient(135deg,var(--accent),var(--accent2));color:#fff;box-shadow:0 6px 14px -6px var(--glow)}
 .seg.tabs{margin:0 0 16px}
-.tag.ok-tag{color:var(--good);border-color:currentColor}.tag.warn-tag{color:#b7791f;border-color:currentColor}.tag.bad-tag{color:var(--bad);border-color:currentColor}
+.tag.ok-tag{color:var(--good);border-color:currentColor}.tag.warn-tag{color:color-mix(in srgb,#b7791f 60%,var(--ink));border-color:currentColor}.tag.bad-tag{color:var(--bad);border-color:currentColor}
 details.addev{margin:16px 0}details.addev>summary{list-style:none;cursor:pointer}details.addev>summary::-webkit-details-marker{display:none}details.addev[open]>summary{margin-bottom:12px}
 .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;margin:14px 0}.grid2 h3,.card h3{margin:0 0 10px;font-size:15px}
 h3{font-size:16px;margin:22px 0 8px}
@@ -143,10 +148,10 @@ h3{font-size:16px;margin:22px 0 8px}
 .month .wd{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);font-weight:650;padding:0 6px}
 .cell{position:relative;min-height:104px;display:flex;flex-direction:column;gap:3px;padding:8px;border-radius:14px;text-decoration:none;color:var(--ink);background:var(--card);border:1px solid var(--line);box-shadow:var(--shadow);overflow:hidden;transition:transform .35s var(--ease),box-shadow .3s}
 .cell:hover{transform:translateY(-3px) rotateX(6deg);box-shadow:var(--lift);z-index:2}
-.cell.out{opacity:.45}.cell .n{font-weight:700;font-size:14px}
+.cell.out{background:transparent;box-shadow:none}.cell.out .n{font-weight:500;color:var(--muted)}.cell .n{font-weight:700;font-size:14px}
 .cell.today{outline:2px solid var(--accent);outline-offset:-2px}.cell.today .n{color:#fff;background:linear-gradient(135deg,var(--accent),var(--accent2));border-radius:99px;width:26px;height:26px;display:grid;place-items:center;margin:-3px}
-.ev{display:inline-block;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;font-weight:600;padding:2px 7px;border-radius:7px;background:rgba(59,91,253,.12);color:var(--accent)}
-.ev small{font-weight:500;opacity:.8}.ev-key{background:rgba(139,92,246,.15);color:#7c3aed}.ev-course{background:rgba(16,185,129,.14);color:#047857}.ev-closure{background:rgba(239,68,68,.14);color:#b91c1c}
+.ev{display:inline-block;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;font-weight:600;padding:2px 7px;border-radius:7px;background:rgba(59,91,253,.12);color:color-mix(in srgb,var(--accent) 75%,var(--ink))}
+.ev small{font-weight:500;opacity:.8}.ev-key{background:rgba(139,92,246,.15);color:#6426cf}.ev-course{background:rgba(16,185,129,.14);color:#03624a}.ev-closure{background:rgba(239,68,68,.14);color:#b91c1c}
 @media (prefers-color-scheme:dark){html:not([data-mode=light]) .ev-key{color:#c4b5fd}html:not([data-mode=light]) .ev-course{color:#6ee7b7}html:not([data-mode=light]) .ev-closure{color:#fca5a5}}html[data-mode=dark] .ev-key{color:#c4b5fd}html[data-mode=dark] .ev-course{color:#6ee7b7}html[data-mode=dark] .ev-closure{color:#fca5a5}
 .cell .more{font-size:11px;color:var(--muted)}.cell .cnt{margin-top:auto;font-size:11px;font-weight:650;color:var(--muted)}.cell .cnt::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--accent2);margin-right:5px}
 .legend{display:flex;gap:6px;flex-wrap:wrap;margin:14px 0}
@@ -191,7 +196,7 @@ table.marks input{width:100%;min-width:70px}table.marks input.mark{max-width:90p
 .bars{display:grid;gap:7px}.bar-row{display:grid;grid-template-columns:minmax(64px,110px) 1fr 52px;gap:8px;align-items:center;font-size:13px}
 .bt{height:12px;border-radius:99px;background:rgba(127,140,200,.15);overflow:hidden}.bt i{display:block;height:100%;width:var(--w);border-radius:99px;background:var(--c);animation:fill 1.2s var(--ease) both}.bv{text-align:right;font-variant-numeric:tabular-nums;font-weight:600}
 .meter{display:inline-block;vertical-align:middle;width:60px;height:8px;border-radius:99px;background:linear-gradient(90deg,var(--accent) var(--v),rgba(127,140,200,.2) var(--v))}
-.grade{display:inline-grid;place-items:center;min-width:30px;height:30px;border-radius:9px;color:#fff;background:#94a3b8}.g-A{background:#10b981}.g-B{background:#22c55e}.g-C{background:#84cc16}.g-D{background:#f59e0b}.g-E{background:#f97316}.g-F{background:#ef4444}
+.grade{display:inline-grid;place-items:center;min-width:30px;height:30px;border-radius:9px;color:#0b1020;background:#94a3b8}.g-A{background:#10b981}.g-B{background:#22c55e}.g-C{background:#84cc16}.g-D{background:#f59e0b}.g-E{background:#f97316}.g-F{background:#ef4444}
 /* attendance */
 .att-hero{display:grid;grid-template-columns:auto 1fr;gap:24px;align-items:center;padding:22px}
 .ring{position:relative;width:150px;height:150px}.ring svg{width:100%;height:100%;transform:rotate(-90deg)}.ring circle{fill:none;stroke-width:11}.ring .bg{stroke:rgba(127,140,200,.18)}
@@ -228,7 +233,7 @@ fieldset.rolepick{border:0;padding:0;margin:0;display:grid;grid-template-columns
 .tiles.enter-tiles{grid-template-columns:repeat(auto-fill,minmax(220px,1fr))}.enter-tiles .tl{font-size:16px;color:var(--ink)}.enter-tiles small{flex:1;margin:4px 0 8px}.enter-tiles .go{font-weight:700;color:var(--accent);font-size:14px}
 .export-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:10px 0 12px}.export-bar>span{font-size:13px;font-weight:650;color:var(--muted);margin-right:2px}
 .export-bar a::before{content:"";display:inline-block;width:9px;height:11px;margin-right:6px;vertical-align:-1px;border-radius:2px;background:currentColor;opacity:.75;clip-path:polygon(0 0,65% 0,100% 30%,100% 100%,0 100%)}
-.export-bar .ex-xlsx{color:#107c41}.export-bar .ex-pdf{color:#c62828}.export-bar .ex-csv{color:var(--muted)}
+.export-bar .ex-xlsx{color:color-mix(in srgb,#107c41 60%,var(--ink))}.export-bar .ex-pdf{color:color-mix(in srgb,#c62828 60%,var(--ink))}.export-bar .ex-csv{color:var(--muted)}
 .guide .lead{max-width:640px}ol.steps{list-style:none;padding:0;margin:18px 0;display:grid;gap:14px;perspective:1100px;counter-reset:s}
 .step{display:flex;gap:16px;align-items:flex-start;padding:16px 18px;animation:stepin .7s var(--ease) both;animation-delay:calc(var(--i) * 70ms)}.step h3{margin:2px 0 4px;font-size:16px}.step p{margin:0;color:var(--muted);font-size:14px;max-width:760px}
 @keyframes stepin{from{opacity:0;transform:translateY(24px) rotateX(-28deg)}}
@@ -280,19 +285,24 @@ animation:pop 1.1s cubic-bezier(.1,.8,.3,1) calc(.7s + var(--d)) forwards;transf
 @keyframes pop{30%{opacity:1}to{opacity:0;transform:rotate(var(--a)) translateY(-120px) rotate(200deg)}}
 @media (prefers-reduced-motion:reduce){.coin,.coin .t,.burst i,.qr-card,.warn-icon{animation:none!important}.coin .t{stroke-dashoffset:0}}`;
 
-export function page({ title, person, account, access, active = '', body, flash = '', head = '', scripts = '' }) {
+// `description` is for search engines and link previews (public pages); `heading` replaces the title there.
+export function page({ title, person, account, access, active = '', body, flash = '', head = '', scripts = '', description = '', heading = '' }) {
   const nav = account ? accountNav(account, access, active) : '';
   return new Response(html`<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} · Erionka</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>${heading || `${title} · Erionka`}</title>${description ? socialTags(heading || `${title} · Erionka`, description) : ''}
 <link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#3b5bfd">
 <style>${raw(CSS)}
 ${raw(PALETTE_CSS)}</style>${head}</head><body>
-<header><a class="brand" href="/"><i>E</i>Erionka</a>${account ? html`<span>${account.name}${account.institution ? html` <span class="muted">· ${account.institution}</span>` : ''}${account.verified ? '' : html` <span class="tag">unverified</span>`}${account.demo ? html` <span class="tag">demo</span>` : ''}</span>` : ''}
+<a class="skip" href="#main">Skip to content</a>
+<header><a class="brand" href="/"><i>E</i>Erionka</a>${account ? html`<span>${account.name}${account.institution ? html` <span class="muted">· ${account.institution}</span>` : ''}${account.verified ? '' : html` <span class="tag">unverified</span>`}${account.demo ? html` <a class="tag" href="/demo">demo</a>` : ''}</span>` : ''}
 <a class="nav-guide" href="/guide" title="How to use Erionka">Guide</a><a class="theme-link" href="/theme" title="Colour theme" aria-label="Colour theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.6-.8 1.6-1.6 0-1-.9-1.4-.9-2.3 0-.9.7-1.6 1.6-1.6H17a4 4 0 0 0 4-4C21 6.6 17 3 12 3z"/><circle cx="7.5" cy="11" r="1.2"/><circle cx="10" cy="7" r="1.2"/><circle cx="15" cy="7.5" r="1.2"/></svg></a><span class="who">${person ? html`${person.name} · <a href="/me">My page</a> · <form class="inline" method="post" action="/logout"><button class="quiet" style="padding:2px 8px">Sign out</button></form>` : html`<a href="/login">Sign in</a>`}</span></header>
-<div class="wrap">${nav}<main>${pagenav(account, person, active, title)}${flash ? html`<div class="note ${flash.startsWith('Error') ? 'err' : 'ok'}">${flash}</div>` : ''}${body}</main></div>
+<div class="wrap">${nav}<main id="main" tabindex="-1">${pagenav(account, person, active, title)}${flash ? html`<div class="note ${flash.startsWith('Error') ? 'err' : 'ok'}">${flash}</div>` : ''}${body}</main></div>
 <datalist id="level-hints">${LEVEL_HINTS.map((l) => html`<option value="${l}">`)}</datalist>
 <script src="/app.js" defer></script>${scripts}</body></html>`.toString(), { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
 }
+
+// What a search result or a shared link shows. index.js puts the site's address before /og.jpg.
+const socialTags = (title, description) => html`<meta name="description" content="${description}"><meta property="og:type" content="website"><meta property="og:site_name" content="Erionka"><meta property="og:title" content="${title}"><meta property="og:description" content="${description}"><meta property="og:image" content="/og.jpg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="Erionka: your department, in one place"><meta name="twitter:card" content="summary_large_image">`;
 
 // Back and Home on every page. Back returns to the previous page when it was on this site (app.js),
 // otherwise it goes up to the section. Home is the account dashboard, or My page outside an account.
@@ -304,18 +314,23 @@ function pagenav(account, person, active, title) {
   return html`<div class="pagenav"><a class="btn quiet small" href="${up}" data-back>&larr; Back</a><a class="btn quiet small" href="${home}">&#8962; Home</a></div>`;
 }
 
+// The menu: a short flat list for students, grouped by task for staff.
 function accountNav(account, access, active) {
   const base = `/a/${account.slug}`;
-  const items = [['', 'Dashboard'], ['/calendar', 'Calendar'], ['/timetable', 'Timetable'], ['/courses', 'Courses'], ['/assessments', 'Assessments']];
-  if (access?.student) items.push(['/attendance', 'Attendance']);
-  items.push(['/reports', access?.staff ? 'Reports' : 'My progress']);
-  if (access?.student || access?.manage || access?.oversight || access?.levels?.length) items.push(['/transcript', access?.student && !access?.staff ? 'Transcript' : 'Transcripts']);
-  items.push(['/staff', 'Staff']);
-  if (access?.manage) items.push(['/import', 'Import']);
-  if (access?.setsDates) items.push(['/semester', 'Semester dates']);
-  if (access?.manage || access?.lecturer) items.push(['/people', access?.manage ? 'People' : 'Join requests']);
-  if (access?.staff) items.push(['/joiners', 'New in class']);
-  if (access?.member) items.push(['/notifications', 'Notifications']);
-  if (access?.manage) items.push(['/phones', 'Phones'], ['/settings', 'Settings']);
-  return html`<nav class="side">${items.map(([p, label]) => html`<a href="${base + p}" class="${active === p ? 'on' : ''}">${label}</a>`)}</nav>`;
+  const a = access || {};
+  const link = ([p, label]) => html`<a href="${base + p}" class="${active === p ? 'on' : ''}" ${active === p ? raw('aria-current="page"') : ''}>${label}</a>`;
+  const attendance = a.student && ['/attendance', a.staff ? 'My attendance' : 'Attendance'];
+  const transcript = (a.student || a.manage || a.oversight || a.levels?.length) && ['/transcript', a.student && !a.staff ? 'Transcript' : 'Transcripts'];
+  const inbox = a.member && ['/notifications', 'Notifications'];
+  const teaching = [['/calendar', 'Calendar'], ['/timetable', 'Timetable'], ['/courses', 'Courses'], ['/assessments', 'Assessments']];
+  if (!a.staff) return html`<nav class="side" aria-label="Main menu">${[['', 'Dashboard'], ...teaching, attendance, ['/reports', 'My progress'], transcript, ['/staff', 'Staff'], inbox].filter(Boolean).map(link)}</nav>`;
+  const phones = a.manage || a.lecturer;
+  const groups = [
+    ['', [['', 'Dashboard'], inbox]],
+    ['Teaching', teaching],
+    ['Students', [(a.manage || a.lecturer) && ['/people', a.manage ? 'People' : 'Join requests'], ['/joiners', 'New in class'], phones && ['/phones', 'Phones'], a.manage && ['/import', 'Import']]],
+    ['Records', [['/reports', 'Reports'], transcript, attendance]],
+    ['Department', [['/staff', 'Staff'], a.setsDates && ['/semester', 'Semester dates'], a.manage && ['/settings', 'Settings']]],
+  ];
+  return html`<nav class="side grouped" aria-label="Main menu">${groups.map(([label, items], i) => html`<div class="group" ${label ? raw(`role="group" aria-labelledby="nav-g${i}"`) : ''}>${label ? html`<b id="nav-g${i}">${label}</b>` : ''}${items.filter(Boolean).map(link)}</div>`)}</nav>`;
 }

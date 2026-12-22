@@ -1,14 +1,13 @@
 // Pilot demo: a sample department with made-up people, so the app can be shown before Google sign-in is set up.
-// Only active when DEMO_MODE = "1". Demo people use the reserved .invalid domain, so they can never be real accounts.
+// DEMO_MODE = "owner": only the platform owner can open it (see demoAllowed in auth.js); "1": anyone can. Demo people use the reserved .invalid domain, so they can never be real accounts.
 
 import { html, nowIso, randomId, redirect, HttpError } from './util.js';
 import { page } from './layout.js';
 import { icon } from './dashboard.js';
-import { signSession, sessionCookie, safeNext } from './auth.js';
+import { signSession, sessionCookie, safeNext, signValue, ownerBehind, demoCookie, clearCookie, isDemoPerson, DEMO_DOMAIN as DOMAIN, DEMO_COOKIE } from './auth.js';
 
 export const DEMO_SLUG = 'demo-computer-science';
 const DEMO_ACCOUNT = 'demo-account';
-const DOMAIN = 'demo.erionka.invalid';
 
 export const PERSONAS = {
   hod: { id: 'demo-hod', name: 'Dr Ada Okoro (HOD)', email: `hod@${DOMAIN}`, roles: ['hod', 'lecturer'] },
@@ -284,7 +283,8 @@ const PERSONA_TILES = {
 };
 
 export function demoPage(ctx) {
-  if (ctx.env.DEMO_MODE !== '1') throw new HttpError(404, 'Not found');
+  if (!ctx.demo) throw new HttpError(404, 'Page not found.');
+  const own = ctx.env.DEMO_MODE === 'owner';
   const people = [...Object.entries(PERSONAS).map(([k, p]) => [k, p.name]), ['newstudent', 'New student (no department yet)']];
   return page({ title: 'Demo', person: ctx.person, body: html`<div class="dash"><h1>Try the pilot demo</h1>
     <p>A sample Computer Science department with 40 students at 300 level, six courses, a timetable (with one clash on purpose), attendance, quizzes and marks. Everything is made up. Pick who to be:</p>
@@ -296,14 +296,22 @@ export function demoPage(ctx) {
         <button>Sign in as ${k}</button></form>`;
     })}</div>
     <p class="muted">New in the demo: a dashboard of tiles, Back and Home on every page, three ways to take attendance, compulsory, elective and optional courses, and analytics you can filter and export.</p>
-    <p class="muted">Changes you make in the demo are visible to other visitors.</p></div>` });
+    <p class="muted">${own ? 'Only you, the site owner, can open the demo. Sign out ends it.' : 'Changes you make in the demo are visible to other visitors.'}</p>
+    ${own && isDemoPerson(ctx.person) ? html`<form method="post" action="/auth/demo"><button class="quiet" name="as" value="me">Back to my own account</button></form>` : ''}</div>` });
 }
 
 export async function demoSignIn(ctx) {
   const { env, request } = ctx;
-  if (env.DEMO_MODE !== '1') throw new HttpError(404, 'Not found');
+  if (!ctx.demo) throw new HttpError(404, 'Page not found.');
   const f = await request.formData();
   const as = f.get('as');
+  const owner = env.DEMO_MODE === 'owner' ? await ownerBehind(env, request, ctx.person) : null;
+  if (as === 'me') {
+    if (!owner) throw new HttpError(400, 'Unknown demo person.');
+    const back = redirect('/me', 303, { 'set-cookie': sessionCookie(request, await signSession(env, owner.id)) });
+    back.headers.append('set-cookie', clearCookie(request, DEMO_COOKIE));
+    return back;
+  }
   const next = f.get('next') ? safeNext(f.get('next')) : `/a/${DEMO_SLUG}`;
   await ensureDemo(env);
   await ensureDemoExtras(env);
@@ -327,5 +335,7 @@ export async function demoSignIn(ctx) {
       env.DB.prepare("DELETE FROM phone_requests WHERE person_id = ? AND requested_at < ?").bind(id, old),
     ]);
   }
-  return redirect(next, 303, { 'set-cookie': sessionCookie(request, await signSession(env, id)) });
+  const res = redirect(next, 303, { 'set-cookie': sessionCookie(request, await signSession(env, id)) });
+  if (owner) res.headers.append('set-cookie', demoCookie(request, await signValue(env, { owner: owner.id }, 14 * 864e5)));
+  return res;
 }

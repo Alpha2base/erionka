@@ -9,7 +9,7 @@ import { audit, slotsFor, currentSemester } from './data.js';
 import { scanLater } from './qr.js';
 import { phoneState, verifySigned, nonceState, nonceStmt, passkeyForPage, passkeyScripts, deviceLabel } from './passkey.js';
 import { icon } from './dashboard.js';
-import { HANDBOOK, GUIDE } from './guide.js';
+import { handbookFor, GUIDE } from './guide.js';
 import { profileForm } from './settings.js';
 import { siteDetails } from './site.js';
 
@@ -30,7 +30,7 @@ export async function landing(ctx) {
     ['⚡', '#f59e0b', 'Clash checks', 'The timetable refuses double-booked venues, lecturers and levels before they reach students.'],
     ['📶', '#10b981', 'Weak-network ready', 'Check-ins are kept on the phone with no signal and sent when the connection returns.'],
   ];
-  return page({ title: 'Welcome', person, body: html`${site.announcement ? html`<div class="note">${site.announcement}</div>` : ''}<section class="hero">
+  return page({ title: 'Welcome', heading: 'Erionka: your department, in one place', description: 'Free, open-source academic platform for universities and departments: calendars, timetables, class check-in on weak networks, assessments and results.', person, body: html`${site.announcement ? html`<div class="note">${site.announcement}</div>` : ''}<section class="hero">
     <div>
       <span class="eyebrow">Open source · for universities everywhere</span>
       <h1>${site.headline || html`Your department, <em>in one place.</em>`}</h1>
@@ -38,7 +38,7 @@ export async function landing(ctx) {
       <p class="name-line">Named from the Yorùbá <span lang="yo" class="yo">ẹ̀rí òǹkà</span>, “proof of figures”. <a href="#about">Why the name?</a></p>
       <div class="cta">${person ? html`<a class="btn" href="/me">Go to my page</a>` : html`<a class="btn" href="/login">Sign in with Google</a>`}
         <a class="btn quiet" href="/new">Open an account</a> <a class="btn quiet" href="/join">Join with a code</a> <a class="btn quiet" href="/guide">${icon('book')} How to use it</a></div>
-      ${env.DEMO_MODE === '1' ? html`<div class="note"><strong>Pilot demo:</strong> <a href="/demo">try the sample Computer Science department</a> as an HOD, administrator, lecturer or student. Demo data only.</div>` : ''}
+      ${ctx.demo ? html`<div class="note"><strong>Demo:</strong> <a href="/demo">try the sample Computer Science department</a> as an HOD, administrator, lecturer or student. Demo data only.</div>` : ''}
     </div>
     <div class="scene" id="scene" aria-hidden="true"><div class="world" id="world">
       <div class="orbit"><span class="moon"></span></div><div class="orbit o2"><span class="moon"></span></div>
@@ -73,7 +73,7 @@ export async function landing(ctx) {
   <section class="guide-band card reveal" data-tilt>
     <span class="gb-ico">${icon('book')}</span>
     <div class="gb-text"><h2>New here? Start with the handbook</h2>
-      <p>${HANDBOOK.length} illustrated chapters for students, lecturers, coordinators and heads of department, with a 3D chapter wheel, search, a quick start for each role and a PDF manual.</p>
+      <p>${handbookFor(ctx).length} illustrated chapters for students, lecturers, coordinators and heads of department, with a 3D chapter wheel, search, a quick start for each role and a PDF manual.</p>
       <p class="gb-roles">${Object.entries(GUIDE).map(([k, g]) => html`<a href="/guide?role=${k}#path">${g.label} &rarr;</a>`)}</p></div>
     <div class="gb-cta"><a class="btn" href="/guide">Open the handbook</a><a class="btn quiet ex-pdf" href="/guide?all=1&amp;format=pdf">PDF manual</a></div>
   </section>
@@ -95,15 +95,15 @@ export async function landing(ctx) {
 export function login(ctx) {
   const { env, url } = ctx;
   const next = url.searchParams.get('next') || '/me';
-  return page({ title: 'Sign in', person: null, flash: flash(url), body: html`<h1>Sign in</h1>
+  return page({ title: 'Sign in', description: 'Sign in to Erionka with any Google account to see your classes, check-ins, assessments and results.', person: null, flash: flash(url), body: html`<h1>Sign in</h1>
     ${googleConfigured(env) ? html`<p><a class="btn" href="/auth/google?next=${encodeURIComponent(next)}">Sign in with Google</a></p><p class="muted">Any Google account works, including personal Gmail.</p>`
-      : html`<div class="note">Google sign-in is not set up on this copy yet (see docs/SETUP.md).${env.DEMO_MODE === '1' ? html` Meanwhile, <a href="/demo">try the demo</a>.` : ''}</div>`}` });
+      : html`<div class="note">Google sign-in is not set up on this copy yet (see docs/SETUP.md).${ctx.demo ? html` Meanwhile, <a href="/demo">try the demo</a>.` : ''}</div>`}` });
 }
 
 export async function me(ctx) {
   const { env, person, url } = ctx;
   if (!person) return redirect('/login?next=/me');
-  const { results } = await env.DB.prepare('SELECT r.role, r.scope, a.slug, a.name, a.kind, a.institution FROM roles r JOIN accounts a ON a.id = r.account_id WHERE r.person_id = ? ORDER BY a.name, r.role').bind(person.id).all();
+  const { results } = await env.DB.prepare('SELECT r.role, r.scope, a.slug, a.name, a.kind, a.institution FROM roles r JOIN accounts a ON a.id = r.account_id WHERE r.person_id = ? AND (a.demo = 0 OR ?) ORDER BY a.name, r.role').bind(person.id, ctx.demo ? 1 : 0).all();
   const { results: pending } = await env.DB.prepare("SELECT j.role, a.name FROM join_requests j JOIN accounts a ON a.id = j.account_id WHERE j.person_id = ? AND j.status = 'pending'").bind(person.id).all();
   const accounts = new Map();
   for (const r of results) {
@@ -189,7 +189,7 @@ export async function join(ctx) {
   if (request.method === 'POST') {
     const f = await form(request);
     const acc = await env.DB.prepare('SELECT * FROM accounts WHERE join_code = ?').bind(String(f.code || '').toUpperCase().replace(/\s/g, '')).first();
-    if (!acc) return redirect(`/join?as=${as}&msg=` + encodeURIComponent('Error: no account has that join code.'));
+    if (!acc || (acc.demo && !ctx.demo)) return redirect(`/join?as=${as}&msg=` + encodeURIComponent('Error: no account has that join code.'));
     const role = JOIN_ROLES[f.role] ? f.role : 'student';
     let matric = null, level = null;
     if (role === 'student') {

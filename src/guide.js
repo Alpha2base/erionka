@@ -25,7 +25,7 @@ export const GUIDE = {
     ['Join as a teacher', 'Sign in with Google, open Join, choose Teacher (lecturer) and type the join code. The HOD or an administrator approves you.'],
     ['Approve students', 'Join requests (in the menu and on the dashboard) lists students asking to join. Approve or reject each one.'],
     ['Your courses', 'Courses shows the ones you lead, teach or moderate. Each course page has the class list, materials, assessments and attendance.'],
-    ['Take attendance', 'On a course page, under Take attendance, choose QR code (shown on the projector), Typed code (students type it) or Register by hand. Set how many minutes it stays open.'],
+    ['Take attendance', 'On a course page, on the Attendance tab, choose QR code (shown on the projector), Typed code (students type it) or Register by hand. Set how many minutes it stays open.'],
     ['Correct a register', 'Open any class register to tick or untick students, or mark everyone present. Every change is recorded with your name.'],
     ['Share materials', 'Add links, Google Drive files and embedded videos, slides or forms to the course page.'],
     ['Set assessments', 'Assessments > New: choose quiz, CA, assignment or exam. Add questions (multiple choice, checkboxes, short answer, number, scale, paragraph) with answers for automatic marking, then publish.'],
@@ -175,17 +175,19 @@ export const HANDBOOK = [
     where: [['Timetable', 'a:/timetable']], demo: ['hod', '/timetable'] },
 
   { id: 'attendance', title: 'Taking attendance: QR, typed code or by hand', ic: 'finger', roles: ['lecturer', 'admin', 'coordinator'], fig: 'qr',
-    intro: 'On a course page, under Take attendance, choose how students check in and how long it stays open (5 to 60 minutes; 15 by default).',
+    intro: 'On a course page, on the Attendance tab, choose how students check in and how long it stays open (5 to 60 minutes; 15 by default).',
     sections: [
-      { h: 'The three ways', table: [['Way', 'How it works', 'Best for'],
-        ['Scan the QR code', 'A round code on the projector slowly turns and changes every 10 seconds, with a countdown ring and a live count of arrivals. Students who secured their phone unlock it, and show as “verified”.', 'The normal way'],
+      { h: 'The four ways', table: [['Way', 'How it works', 'Best for'],
+        ['Changing QR code', 'A round code on the projector changes every 10 seconds, with a countdown ring and a live count of arrivals. Students who secured their phone unlock it, and show as “verified”.', 'The normal way'],
         ['Type a code', 'A 6-character code on screen; students type it at the check-in page. A code can be sent to a friend, so keep it for small classes.', 'Small classes, or no projector'],
+        ['Fixed QR code', 'The same code until check-in closes. A photo of it works for anyone it is sent to.', 'Small rooms, slow phones'],
         ['Mark by hand', 'Tick names on a register, for a date and time you choose.', 'No phones or no internet in the hall']] },
     ],
     steps: [
       ['Allow typed codes', 'Codes are off beside the QR until you allow them. Tick “Also allow a typed code in this class”, or open “Typed codes for this course” to allow them for 1 to 30 days, or always while the class is small.'],
-      ['Start', 'Course › Take attendance › choose the way › Start. For QR, put the page on the projector.'],
-      ['Approve new phones', 'A student on a new phone shows up under “Phones to approve”. Approving it replaces their old phone.'],
+      ['Start', 'Course › Attendance › choose the way › Start. For QR, put the page on the projector.'],
+      ['Approve new phones', 'A student on a new phone who has not secured one shows up under “Phones to approve”. Approving it replaces their old phone.'],
+      ['Change a secured phone', 'Menu › Phones lists the students on your courses. Approve a request (the new phone works after 7 days), or write a reason to remove the old phone now. Your name is recorded.'],
       ['Close check-in', 'Press Close check-in, or let the time run out.'],
       ['Correct the register', 'Open the class register: press Mark everyone present, or tick the names of those who are here, then Save register. Every change records who made it.'],
     ],
@@ -198,7 +200,7 @@ export const HANDBOOK = [
       ['First scan', 'Sign in with your Gmail account. If you are new to the department, give your student ID (matric number) and level once. This phone is now remembered.'],
       ['Secure your phone, once', 'Press Secure this phone (also on My page › Your check-in phone) and use your fingerprint, face or PIN. You can secure one phone.'],
       ['Every scan after', 'Scan, then unlock. You see a green tick with the course name.'],
-      ['New phone?', 'On your old or new phone, open My page › Your check-in phone › I have a new phone, and say why. Your department decides; the new phone works 7 days after approval. If your phone was lost or stolen, see your Head of Department. If you had not secured a phone, your lecturer approves the new one on the projector.'],
+      ['New phone?', 'On your old or new phone, open My page › Your check-in phone › I have a new phone, and say why. A lecturer of one of your courses, or your department, decides; the new phone works 7 days after approval. If your phone was lost or stolen, see your lecturer: they can waive the wait. If you had not secured a phone, your lecturer approves the new one on the projector.'],
       ['No camera?', 'If your lecturer allows it, open the check-in page and type the 6-character code from the screen. Otherwise your lecturer marks you by hand.'],
       ['No data?', 'Scan anyway and unlock: the phone keeps the check-in and sends it when you are back online the same day. This works once you have secured your phone and opened Erionka on it before.'],
     ],
@@ -384,7 +386,7 @@ export const HANDBOOK = [
       ['Open the demo', 'Choose who to be: HOD, administrator, course coordinator, lecturer, student, or a brand-new student with no department.'],
       ['Try it all', 'Every “Try it in the demo” button in this handbook signs you in as the right person and opens the right page.'],
     ],
-    warn: ['Changes you make in the demo are visible to other visitors. Never type real student data there.'],
+    warn: ['Never type real student data in the demo.'],
     where: [['Demo', '/demo']] },
 
   { id: 'faq', title: 'Troubleshooting', ic: 'alert', roles: ALL, fig: null,
@@ -405,7 +407,7 @@ export const HANDBOOK = [
       ['“Your phone clock is ahead.”', 'Set your phone’s time to automatic, then try again.'],
       ['My offline check-in was refused', 'Saved check-ins must be sent within a day of the class. Open the app when you are online.'],
       ['I cannot see my marks', 'Marks show once the lecturer releases results.'],
-      ['The QR code will not scan', 'Move closer or hold steady for a moment: the code changes every 10 seconds. If your lecturer shows a typed code, type it at the check-in page.'],
+      ['The QR code will not scan', 'Move closer or hold steady for a moment: the code usually changes every 10 seconds. If your lecturer shows a typed code, type it at the check-in page.'],
       ['The timetable refused my class', 'It clashes with the venue, lecturer or level, or the room is too small. Change it, or tick “Save anyway if it clashes”.'],
     ] },
 
@@ -464,15 +466,18 @@ function whereLink(ctx, [label, path], slug) {
   return html`<span class="where-menu">Menu › ${label}</span>`;
 }
 
+// The demo chapter shows only to people who can open the demo.
+export const handbookFor = (ctx) => (ctx.demo ? HANDBOOK : HANDBOOK.filter((c) => c.id !== 'demo'));
+
 function demoButton(ctx, demo, slug) {
-  if (!demo || ctx.env.DEMO_MODE !== '1') return '';
+  if (!demo || !ctx.demo) return '';
   const [as, p] = demo;
   return html`<form class="inline try" method="post" action="/auth/demo"><input type="hidden" name="as" value="${as}"><input type="hidden" name="next" value="/a/${slug}${p}"><button class="small try-btn" title="Signs you in as the demo ${ROLE_LABEL[as] || as}">▶ Try it in the demo</button></form>`;
 }
 const ROLE_LABEL = { hod: 'HOD', admin: 'administrator', coordinator: 'coordinator', lecturer: 'lecturer', student: 'student' };
 
-function chapterHtml(ctx, ch, i, mySlug, demoSlug) {
-  const prev = HANDBOOK[i - 1], next = HANDBOOK[i + 1];
+function chapterHtml(ctx, book, ch, i, mySlug, demoSlug) {
+  const prev = book[i - 1], next = book[i + 1];
   const table = (rows) => html`<div class="tbl"><table><tr>${rows[0].map((c) => html`<th>${c}</th>`)}</tr>${rows.slice(1).map((r) => html`<tr>${r.map((c, j) => (j ? html`<td>${c}</td>` : html`<td><b>${c}</b></td>`))}</tr>`)}</table></div>`;
   return html`<section class="chapter reveal3d" id="${ch.id}" data-roles="${ch.roles.join(' ')}" data-title="${ch.title}">
     <div class="ch-head">
@@ -482,10 +487,10 @@ function chapterHtml(ctx, ch, i, mySlug, demoSlug) {
       ${ch.fig && FIGS[ch.fig] ? html`<div class="ch-fig" aria-hidden="true" data-tilt>${FIGS[ch.fig]()}</div>` : ''}
     </div>
     ${(ch.sections || []).map((s) => html`<div class="sub"><h3>${s.h}</h3>${s.p ? html`<p>${s.p}</p>` : ''}${s.list ? html`<ul>${s.list.map((l) => html`<li>${l}</li>`)}</ul>` : ''}${s.table ? table(s.table) : ''}</div>`)}
-    ${ch.steps ? html`<ol class="steps3d">${ch.steps.map(([t, h], k) => html`<li class="s3" style="--i:${k}" data-tilt><span class="coin3d"><b>${k + 1}</b></span><div><h4>${t}</h4><p>${h}</p></div></li>`)}</ol>` : ''}
+    ${ch.steps ? html`<ol class="steps3d">${ch.steps.map(([t, h], k) => html`<li class="s3" style="--i:${k}" data-tilt><span class="coin3d"><b>${k + 1}</b></span><div><h3>${t}</h3><p>${h}</p></div></li>`)}</ol>` : ''}
     ${ch.table ? table(ch.table) : ''}
     ${ch.faq ? html`<div class="faq">${ch.faq.map(([q, a]) => html`<details class="qa"><summary>${q}</summary><p>${a}</p></details>`)}</div>` : ''}
-    ${ch.glossary ? html`<div class="gloss">${ch.glossary.map(([t, d]) => html`<button type="button" class="flip" aria-label="${t}: ${d}"><span class="fc front"><b>${t}</b><small>tap to turn</small></span><span class="fc back">${d}</span></button>`)}</div>` : ''}
+    ${ch.glossary ? html`<div class="gloss">${ch.glossary.map(([t, d]) => html`<button type="button" class="flip"><span class="fc front"><b>${t}</b><small>tap to turn</small></span><span class="fc back">${d}</span></button>`)}</div>` : ''}
     ${(ch.tips || []).map((t) => html`<div class="callout tip"><b>Tip</b> ${t}</div>`)}
     ${(ch.warn || []).map((t) => html`<div class="callout warnc"><b>Watch out</b> ${t}</div>`)}
     ${ch.where || ch.demo ? html`<div class="where"><span class="k">Go there</span>${(ch.where || []).map((w) => whereLink(ctx, w, mySlug))}${demoButton(ctx, ch.demo, demoSlug)}</div>` : ''}
@@ -494,9 +499,9 @@ function chapterHtml(ctx, ch, i, mySlug, demoSlug) {
   </section>`;
 }
 
-function manual(url, role) {
+function manual(url, role, book) {
   const all = url.searchParams.get('all') === '1';
-  const chapters = all ? HANDBOOK : HANDBOOK.filter((c) => c.roles.includes(role));
+  const chapters = all ? book : book.filter((c) => c.roles.includes(role));
   const rowsOf = (c) => [
     ...(c.intro ? [['', 'About', c.intro]] : []),
     ...(c.sections || []).map((s) => ['', s.h, s.p || (s.list || []).join(' · ') || (s.table || []).slice(1).map((r) => r.join(': ')).join(' · ')]),
@@ -517,7 +522,7 @@ function manual(url, role) {
     subtitle: 'The Erionka handbook. The live, interactive version is at /guide on the site.',
     sheets: [
       ...quick.map((k) => ({ name: `Quick start: ${GUIDE[k].label}`, columns: ['Step', 'Task', 'How'], rows: clean(GUIDE[k].steps.map(([t, h], i) => [i + 1, t, h])) })),
-      ...chapters.map((c) => ({ name: `${HANDBOOK.indexOf(c) + 1}. ${c.title}`, columns: ['Step', 'Topic', 'Details'], rows: clean(rowsOf(c)) })),
+      ...chapters.map((c) => ({ name: `${book.indexOf(c) + 1}. ${c.title}`, columns: ['Step', 'Topic', 'Details'], rows: clean(rowsOf(c)) })),
     ],
   });
 }
@@ -533,20 +538,21 @@ async function myOnlySlug(ctx) {
 export async function guidePage(ctx) {
   const { url, person } = ctx;
   const role = GUIDE[url.searchParams.get('role')] ? url.searchParams.get('role') : 'student';
-  if (['pdf', 'xlsx', 'csv'].includes(url.searchParams.get('format'))) return manual(url, role);
+  if (['pdf', 'xlsx', 'csv'].includes(url.searchParams.get('format'))) return manual(url, role, handbookFor(ctx));
   const mySlug = await myOnlySlug(ctx);
   const demoSlug = DEMO_SLUG;
+  const book = handbookFor(ctx);
   const g = GUIDE[role];
-  const mine = HANDBOOK.filter((c) => c.roles.includes(role));
-  return page({ title: 'How to use Erionka', person, head: html`<link rel="stylesheet" href="/guide.css">`, scripts: html`<script src="/guide.js" defer></script>`, body: html`<div class="hb" id="top" data-role="${role}">
+  const mine = book.filter((c) => c.roles.includes(role));
+  return page({ title: 'How to use Erionka', description: 'The illustrated Erionka handbook for students, lecturers, coordinators and heads of department, with a PDF manual.', person, head: html`<link rel="stylesheet" href="/guide.css">`, scripts: html`<script src="/guide.js" defer></script>`, body: html`<div class="hb" id="top" data-role="${role}">
     <div class="hb-progress" aria-hidden="true"><i></i></div>
     <section class="hb-hero">
-      <div class="hb-intro"><span class="pill">The Erionka handbook · ${HANDBOOK.length} chapters</span>
+      <div class="hb-intro"><span class="pill">The Erionka handbook · ${book.length} chapters</span>
         <h1>How to use <em>Erionka</em></h1>
         <p class="lead">A complete, illustrated guide for students, lecturers, coordinators and department heads. Spin the wheel and tap a chapter, pick your role for a learning path, or read from the contents.</p>
         <div class="hb-actions"><a class="btn" href="#path">Start your path</a><a class="btn quiet" href="#contents">Contents</a><a class="btn quiet ex-pdf" href="?role=${role}&format=pdf">PDF: ${g.label}</a><a class="btn quiet ex-pdf" href="?all=1&format=pdf">PDF: everyone</a></div></div>
       <div class="wheel" id="wheel" tabindex="0" aria-label="Chapters wheel: drag or use the arrow keys to turn, Enter to open">
-        <div class="wheel-ring" id="ring">${HANDBOOK.map((c, i) => html`<a class="wcard" href="#${c.id}" style="--i:${i};--n:${HANDBOOK.length}" data-roles="${c.roles.join(' ')}"><span class="wi">${icon(c.ic)}</span><small>Chapter ${i + 1}</small><b>${c.title}</b></a>`)}</div>
+        <div class="wheel-ring" id="ring">${book.map((c, i) => html`<a class="wcard" href="#${c.id}" style="--i:${i};--n:${book.length}" data-roles="${c.roles.join(' ')}"><span class="wi">${icon(c.ic)}</span><small>Chapter ${i + 1}</small><b>${c.title}</b></a>`)}</div>
         <p class="wheel-hint">Drag to turn · tap a chapter</p>
       </div>
     </section>
@@ -564,15 +570,15 @@ export async function guidePage(ctx) {
         <div class="toc-in">
           <b class="toc-h">Contents</b>
           <input type="search" id="toc-search" placeholder="Search the handbook…" aria-label="Search the handbook">
-          <div class="toc-read"><span id="read-n">0</span> of ${HANDBOOK.length} read<span class="bar"><i id="read-bar"></i></span></div>
-          <ol>${HANDBOOK.map((c, i) => html`<li data-roles="${c.roles.join(' ')}" class="${c.roles.includes(role) ? 'for-me' : ''}"><a href="#${c.id}" data-toc="${c.id}"><span class="n">${i + 1}</span>${c.title}<span class="ok" aria-hidden="true">✓</span></a></li>`)}</ol>
+          <div class="toc-read"><span id="read-n">0</span> of ${book.length} read<span class="bar"><i id="read-bar"></i></span></div>
+          <ol>${book.map((c, i) => html`<li data-roles="${c.roles.join(' ')}" class="${c.roles.includes(role) ? 'for-me' : ''}"><a href="#${c.id}" data-toc="${c.id}"><span class="n">${i + 1}</span>${c.title}<span class="ok" aria-hidden="true">✓</span></a></li>`)}</ol>
           <label class="check small"><input type="checkbox" id="only-mine"> Only chapters for ${g.label.toLowerCase()}</label>
         </div>
       </aside>
       <div class="hb-main">
         <p class="no-hits muted" hidden>No chapter matches that search.</p>
-        ${HANDBOOK.map((c, i) => chapterHtml(ctx, c, i, mySlug, demoSlug))}
-        <p class="muted small">Still stuck? Ask your department’s administrator, or try everything safely in the <a href="/demo">demo</a>.</p>
+        ${book.map((c, i) => chapterHtml(ctx, book, c, i, mySlug, demoSlug))}
+        <p class="muted small">Still stuck? Ask your department’s administrator${ctx.demo ? html`, or try everything safely in the <a href="/demo">demo</a>` : ''}.</p>
       </div>
     </div>
     <a class="to-top btn" href="#top" aria-label="Back to top">↑</a>
