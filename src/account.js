@@ -14,7 +14,7 @@ import { findClashes, clashesFor, describeClash } from './timetable.js';
 
 export const CATEGORIES = { C: 'Compulsory', E: 'Elective', O: 'Optional' };
 const need = (ok, msg = 'You do not have access to this page.') => { if (!ok) throw new HttpError(403, msg); };
-const back = (ctx, path, msg) => redirect(`/a/${ctx.account.slug}${path}${msg ? `?msg=${encodeURIComponent(msg)}` : ''}`);
+const back = (ctx, path, msg) => redirect(`/a/${ctx.account.slug}${path}${msg ? `${path.includes('?') ? '&' : '?'}msg=${encodeURIComponent(msg)}` : ''}`);
 const view = (ctx, title, active, body) => page({ title, person: ctx.person, account: ctx.account, access: ctx.access, active, body, flash: ctx.url.searchParams.get('msg') || '' });
 
 // ---------------------------------------------------------------- overview
