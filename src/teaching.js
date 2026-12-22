@@ -1,7 +1,7 @@
 // Teaching: course materials (links, Drive files, embeds) and assessments (quiz, CA, assignment, exam)
 // with a question builder, timed online answering, automatic marking, a mark sheet and released results.
 
-import { html, raw, form, redirect, nowIso, fmtDate, HttpError } from './util.js';
+import { html, raw, form, redirect, nowIso, fmtDate, HttpError, tzOf, tzLabel, local, fmtWhen, zonedToUtc } from './util.js';
 import { page } from './layout.js';
 import { myCourseIds, studentRecord } from './data.js';
 import { wantExport, exportBar, exportResponse } from './export.js';
@@ -167,8 +167,8 @@ export async function assessments(ctx) {
     if (fx && (!access.staff || url.searchParams.get('mine') === '1')) {
       const status = (a) => (a.released && a.score !== null ? 'Marked' : a.status === 'submitted' || a.status === 'marked' ? 'Handed in' : a.mode === 'offline' ? 'On paper' : a.due_at && now > a.due_at ? 'Closed' : a.status === 'started' ? 'In progress' : 'To do');
       return exportResponse(fx, { filename: `${account.slug}-my-assessments${tab ? `-${tab}` : ''}`, title: `${person.name}: assessments`, subtitle: `${account.name}${tab ? ` · ${KINDS[tab]} only` : ''}`,
-        sheets: [{ name: 'Assessments', columns: ['Course', 'Assessment', 'Kind', 'Due (UTC)', 'Weight %', 'Status', 'Mark', 'Out of'],
-          rows: list.map((a) => [a.code, a.title, KINDS[a.kind], a.due_at ? a.due_at.slice(0, 16).replace('T', ' ') : '', a.weight, status(a), a.released ? a.score : null, a.max_score]) }] });
+        sheets: [{ name: 'Assessments', columns: ['Course', 'Assessment', 'Kind', `Due (${tzLabel(tzOf(account))})`, 'Weight %', 'Status', 'Mark', 'Out of'],
+          rows: list.map((a) => [a.code, a.title, KINDS[a.kind], a.due_at ? local(a.due_at, tzOf(account)).input.replace('T', ' ') : '', a.weight, status(a), a.released ? a.score : null, a.max_score]) }] });
     }
     const state = (a) => (a.released && a.score !== null ? html`<span class="good"><b>${fmt(a.score)}</b> / ${fmt(a.max_score)}</span>`
       : a.status === 'submitted' || a.status === 'marked' ? html`<span class="tag ok-tag">Handed in</span>`
@@ -177,7 +177,7 @@ export async function assessments(ctx) {
       : a.opens_at && now < a.opens_at ? html`<span class="muted">Opens ${fmtDate(a.opens_at.slice(0, 10))}</span>`
       : a.status === 'started' ? html`<span class="tag warn-tag">In progress</span>` : html`<span class="tag">To do</span>`);
     parts.push(list.length ? html`<div class="alist">${list.map((a) => html`<a class="card arow" href="/a/${account.slug}/assessments/${a.id}">
-      <span class="kind k-${a.kind}">${KINDS[a.kind]}</span><span class="t"><b>${a.title}</b><small>${a.code}${a.due_at ? ` · due ${fmtDate(a.due_at.slice(0, 10))} ${a.due_at.slice(11, 16)}` : ''}${a.time_limit_min ? ` · ${a.time_limit_min} min` : ''} · ${fmt(a.weight)}% of the course</small></span>${state(a)}</a>`)}</div>`
+      <span class="kind k-${a.kind}">${KINDS[a.kind]}</span><span class="t"><b>${a.title}</b><small>${a.code}${a.due_at ? ` · due ${fmtWhen(a.due_at, tzOf(account))}` : ''}${a.time_limit_min ? ` · ${a.time_limit_min} min` : ''} · ${fmt(a.weight)}% of the course</small></span>${state(a)}</a>`)}</div>`
       : html`<p class="muted">Nothing here yet.</p>`);
     if (list.length) parts.push(exportBar(new URL(access.staff ? `?mine=1${tab ? `&kind=${tab}` : ''}` : (tab ? `?kind=${tab}` : '?'), url), 'Download my assessments'));
   }
@@ -190,8 +190,8 @@ export async function assessments(ctx) {
     const teachable = courses.filter((c) => access.manage || ids.teach.has(c.id));
     const fx = wantExport(url);
     if (fx) return exportResponse(fx, { filename: `${account.slug}-assessments${tab ? `-${tab}` : ''}`, title: `Assessments${tab ? `: ${KINDS[tab]}` : ''}`, subtitle: account.name,
-      sheets: [{ name: 'Assessments', columns: ['Course', 'Assessment', 'Kind', 'Weight %', 'Out of', 'Due (UTC)', 'Handed in', 'Students', 'Status'],
-        rows: mine.map((a) => [a.code, a.title, KINDS[a.kind], a.weight, a.max_score, a.due_at ? a.due_at.slice(0, 16).replace('T', ' ') : '', a.mode === 'offline' ? null : a.handed, a.students, a.released ? 'Results released' : a.published ? 'Published' : 'Draft']) }] });
+      sheets: [{ name: 'Assessments', columns: ['Course', 'Assessment', 'Kind', 'Weight %', 'Out of', `Due (${tzLabel(tzOf(account))})`, 'Handed in', 'Students', 'Status'],
+        rows: mine.map((a) => [a.code, a.title, KINDS[a.kind], a.weight, a.max_score, a.due_at ? local(a.due_at, tzOf(account)).input.replace('T', ' ') : '', a.mode === 'offline' ? null : a.handed, a.students, a.released ? 'Results released' : a.published ? 'Published' : 'Draft']) }] });
     parts.push(html`${access.student ? html`<h2>Courses I teach</h2>` : ''}${mine.length ? exportBar(new URL(tab ? `?kind=${tab}` : '?', url)) : ''}${mine.length ? html`<table><tr><th>Course</th><th>Assessment</th><th>Type</th><th>Weight</th><th>Handed in</th><th>Status</th></tr>
       ${mine.map((a) => html`<tr><td>${a.code}</td><td><a href="/a/${account.slug}/assessments/${a.id}">${a.title}</a></td><td>${KINDS[a.kind]}</td><td>${fmt(a.weight)}%</td><td>${a.mode === 'offline' ? '–' : `${a.handed} of ${a.students}`}</td>
       <td>${a.released ? html`<span class="tag ok-tag">Results released</span>` : a.published ? html`<span class="tag">Published</span>` : html`<span class="tag warn-tag">Draft</span>`}</td></tr>`)}</table>` : html`<p class="muted">No assessments yet.</p>`}
@@ -231,7 +231,8 @@ async function builder(ctx, a, rights) {
   const pts = qs.reduce((s, q) => s + q.points, 0);
   const ro = !rights.teach;
   const base = `/a/${account.slug}/assessments/${a.id}`;
-  const dt = (v) => (v ? v.slice(0, 16) : '');
+  const tz = tzOf(account);
+  const dt = (v) => (v ? local(v, tz).input : '');
   return view(ctx, a.title, '/assessments', html`<p class="crumbs"><a href="/a/${account.slug}/assessments">Assessments</a> › ${a.code}</p>
     <div class="cal-bar"><h1>${a.title}</h1><div class="nav">
       <a class="btn quiet" href="${base}/marks">Marks${a.mode === 'offline' ? '' : ' and answers'}</a>
@@ -246,7 +247,7 @@ async function builder(ctx, a, rights) {
       <label>Google Form or Jotform address (for “Embedded”)<input type="url" name="external_url" value="${a.external_url || ''}" placeholder="https://docs.google.com/forms/d/e/…/viewform"></label>
       <div class="row"><label>Marked out of<input type="number" name="max_score" value="${a.max_score}" min="1" step="0.5"></label><label>Counts for (% of course)<input type="number" name="weight" value="${a.weight}" min="0" max="100" step="0.5"></label>
         <label>Time limit (minutes)<input type="number" name="time_limit_min" value="${a.time_limit_min || ''}" min="1" max="600"></label></div>
-      <div class="row"><label>Opens (UTC)<input type="datetime-local" name="opens_at" value="${dt(a.opens_at)}"></label><label>Due (UTC)<input type="datetime-local" name="due_at" value="${dt(a.due_at)}"></label></div>
+      <div class="row"><label>Opens (${tzLabel(tz)})<input type="datetime-local" name="opens_at" value="${dt(a.opens_at)}"></label><label>Due (${tzLabel(tz)})<input type="datetime-local" name="due_at" value="${dt(a.due_at)}"></label></div>
       <label class="check"><input type="checkbox" name="shuffle" value="1" ${a.shuffle ? 'checked' : ''}> Shuffle question order for each student</label>
       <button>Save settings</button></fieldset></form>
     ${a.mode === 'external' && a.external_url && embedUrl(a.external_url) ? html`<h2>Preview</h2>${frame(embedUrl(a.external_url), a.title)}<p class="muted small">Marks from an embedded form do not come back automatically: enter or paste them on the marks page.</p>` : ''}
@@ -279,7 +280,7 @@ async function builderPost(ctx, a) {
     case 'release': await upd('released = 1'); return back('Results released: students can see their marks and feedback.');
     case 'unrelease': await upd('released = 0'); return back('Results hidden from students.');
     case 'settings': {
-      const when = (v) => (v && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(v) ? `${v}:00.000Z` : null);
+      const when = (v) => zonedToUtc(v, tzOf(ctx.account))?.toISOString() || null; // typed in the account's time zone
       const opens = when(f.opens_at), due = when(f.due_at);
       if (opens && due && due <= opens) return back('Error: the due time must be after the opening time.');
       if (f.mode === 'external' && f.external_url && !embedUrl(f.external_url)) return back('Error: paste a Google Form or Jotform address.');
@@ -333,8 +334,8 @@ function shuffled(list, seed) {
   return list.map((q) => { h = Math.imul(h ^ q.id, 16777619); return [h >>> 0, q]; }).sort((x, y) => x[0] - y[0]).map(([, q]) => q);
 }
 
-function windowState(a, now = nowIso()) {
-  if (a.opens_at && now < a.opens_at) return `This opens on ${fmtDate(a.opens_at.slice(0, 10))} at ${a.opens_at.slice(11, 16)} UTC.`;
+function windowState(a, tz, now = nowIso()) {
+  if (a.opens_at && now < a.opens_at) return `This opens on ${fmtWhen(a.opens_at, tz)}.`;
   if (a.due_at && now > a.due_at) return 'This closed at its due time.';
   return null;
 }
@@ -344,13 +345,13 @@ async function take(ctx, a) {
   const sub = await env.DB.prepare('SELECT * FROM submissions WHERE assessment_id = ? AND person_id = ?').bind(a.id, person.id).first();
   const base = `/a/${account.slug}/assessments/${a.id}`;
   const head = html`<p class="crumbs"><a href="/a/${account.slug}/assessments">Assessments</a> › ${a.code}</p><h1>${a.title}</h1>
-    <p class="muted">${KINDS[a.kind]} · ${a.code} ${a.course_title} · marked out of ${fmt(a.max_score)} · ${fmt(a.weight)}% of the course${a.due_at ? ` · due ${fmtDate(a.due_at.slice(0, 10))} ${a.due_at.slice(11, 16)} UTC` : ''}${a.time_limit_min ? ` · ${a.time_limit_min} minutes` : ''}</p>
+    <p class="muted">${KINDS[a.kind]} · ${a.code} ${a.course_title} · marked out of ${fmt(a.max_score)} · ${fmt(a.weight)}% of the course${a.due_at ? ` · due ${fmtWhen(a.due_at, tzOf(account))}` : ''}${a.time_limit_min ? ` · ${a.time_limit_min} minutes` : ''}</p>
     ${a.instructions ? html`<div class="card instr">${a.instructions}</div>` : ''}`;
   if (a.released && sub && sub.score !== null) return view(ctx, a.title, '/assessments', html`${head}<div class="result card"><div class="k">Your mark</div><div class="v">${fmt(sub.score)} <small>/ ${fmt(a.max_score)}</small></div>
     ${sub.feedback ? html`<p><b>Feedback:</b> ${sub.feedback}</p>` : ''}</div>${a.mode === 'online' ? await review(ctx, a, sub) : ''}`);
-  if (sub && sub.status !== 'started') return view(ctx, a.title, '/assessments', html`${head}<div class="note ok">Handed in on ${fmtDate(sub.submitted_at.slice(0, 10))} at ${sub.submitted_at.slice(11, 16)} UTC. Your mark will show here when the lecturer releases results.</div>${sub.link ? html`<p>Your link: <a href="${sub.link}" target="_blank" rel="noopener noreferrer">${sub.link}</a></p>` : ''}`);
+  if (sub && sub.status !== 'started') return view(ctx, a.title, '/assessments', html`${head}<div class="note ok">Handed in on ${fmtWhen(sub.submitted_at, tzOf(account))}. Your mark will show here when the lecturer releases results.</div>${sub.link ? html`<p>Your link: <a href="${sub.link}" target="_blank" rel="noopener noreferrer">${sub.link}</a></p>` : ''}`);
   if (a.mode === 'offline') return view(ctx, a.title, '/assessments', html`${head}<div class="note">This is done on paper. Your mark will show here when results are released.</div>`);
-  const closed = windowState(a);
+  const closed = windowState(a, tzOf(ctx.account));
   if (closed) return view(ctx, a.title, '/assessments', html`${head}<div class="note">${closed}</div>`);
   if (a.mode === 'external') {
     const src = a.external_url && embedUrl(a.external_url);
@@ -405,7 +406,7 @@ async function answerPost(ctx, a) {
   const sub = await env.DB.prepare('SELECT * FROM submissions WHERE assessment_id = ? AND person_id = ?').bind(a.id, person.id).first();
   if (sub && sub.status !== 'started') return back('Error: you have already handed this in.');
   const now = nowIso();
-  const closed = windowState(a, now);
+  const closed = windowState(a, tzOf(ctx.account), now);
   // A timed attempt already under way may finish a little after the due time, within its own limit.
   if (closed && !(action === 'submit' && sub)) return back(`Error: ${closed}`);
   if (action === 'start' && a.mode === 'online') {
@@ -501,8 +502,8 @@ export async function marks(ctx, id) {
     const answersOf = (s) => { try { return JSON.parse(s.answers || '{}'); } catch { return {}; } };
     const pass = done.filter((s) => (s.score / a.max_score) * 100 >= 40).length;
     const mean = done.length ? done.reduce((t, s) => t + s.score, 0) / done.length : null;
-    const sheets = [{ name: 'Marks', columns: ['Matric', 'Name', 'Handed in (UTC)', ...(a.mode === 'online' ? ['Automatic'] : []), 'Mark', 'Out of', 'Percent', 'Feedback'],
-      rows: list.map((s) => [s.matric || '', s.name, s.submitted_at ? s.submitted_at.slice(0, 16).replace('T', ' ') : '', ...(a.mode === 'online' ? [s.auto_score ?? null] : []), s.score ?? null, a.max_score,
+    const sheets = [{ name: 'Marks', columns: ['Matric', 'Name', `Handed in (${tzLabel(tzOf(account))})`, ...(a.mode === 'online' ? ['Automatic'] : []), 'Mark', 'Out of', 'Percent', 'Feedback'],
+      rows: list.map((s) => [s.matric || '', s.name, s.submitted_at ? local(s.submitted_at, tzOf(account)).input.replace('T', ' ') : '', ...(a.mode === 'online' ? [s.auto_score ?? null] : []), s.score ?? null, a.max_score,
         s.score === null || s.score === undefined ? null : Math.round((s.score / a.max_score) * 1000) / 10, s.feedback || '']) }];
     if (qs.length) sheets.push({ name: 'Answers', columns: ['Matric', 'Name', ...qs.map((q, i) => `Q${i + 1}. ${q.prompt}`.slice(0, 80))],
       rows: list.filter((s) => s.answers).map((s) => [s.matric || '', s.name, ...qs.map((q) => { const v = answersOf(s)[q.id]; return Array.isArray(v) ? v.join('; ') : v ?? ''; })]) });
@@ -517,7 +518,7 @@ export async function marks(ctx, id) {
     <form method="post"><fieldset ${ro ? 'disabled' : ''}><table class="marks"><tr><th>Matric</th><th>Name</th><th>Handed in</th>${a.mode === 'online' ? html`<th>Automatic</th>` : ''}<th>Mark</th><th>Feedback</th></tr>
     ${list.map((s) => html`<tr><td>${s.matric || ''}</td><td>${s.name}${s.link ? html`<br><a class="small" href="${s.link}" target="_blank" rel="noopener noreferrer">Their work ↗</a>` : ''}
       ${a.mode === 'online' && s.answers ? html`<details class="small"><summary>Answers</summary><ol>${qs.map((q) => { const v = answersOf(s)[q.id]; const m = markOne(q, v); return html`<li>${q.prompt}: <b>${Array.isArray(v) ? v.join('; ') : v ?? '–'}</b> ${m === null ? html`<span class="tag warn-tag">by hand, ${fmt(q.points)} pts</span>` : m ? '✓' : '✗'}</li>`; })}</ol></details>` : ''}</td>
-      <td>${s.submitted_at ? `${fmtDate(s.submitted_at.slice(0, 10))} ${s.submitted_at.slice(11, 16)}` : html`<span class="muted">${s.status === 'started' ? 'started' : '–'}</span>`}</td>
+      <td>${s.submitted_at ? fmtWhen(s.submitted_at, tzOf(account), { label: false }) : html`<span class="muted">${s.status === 'started' ? 'started' : '–'}</span>`}</td>
       ${a.mode === 'online' ? html`<td>${fmt(s.auto_score)}</td>` : ''}
       <td><input class="mark" type="number" name="score_${s.id}" value="${s.score ?? ''}" min="0" max="${a.max_score}" step="0.5" aria-label="Mark for ${s.name}"></td>
       <td><input name="fb_${s.id}" value="${s.feedback || ''}" maxlength="1000" aria-label="Feedback for ${s.name}"></td></tr>`)}</table>

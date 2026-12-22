@@ -11,7 +11,7 @@
 // automatically. A different phone is held as "pending" until the lecturer approves it ("see the
 // lecturer"). One phone cannot check in two students for the same class.
 
-import { html, raw, nowIso, randomId, shortCode, form, json, redirect, HttpError, parseLevel, levelInput } from './util.js';
+import { html, raw, nowIso, randomId, shortCode, form, json, redirect, HttpError, parseLevel, levelInput, tzOf, tzLabel, fmtClock } from './util.js';
 import { page } from './layout.js';
 import {
   hmacHex, signValue, readValue, getCookie, deviceOf, newDevice, deviceCookie, googleConfigured,
@@ -209,7 +209,7 @@ export async function done(ctx) {
   const { env, request } = ctx;
   const p = await readValue(env, getCookie(request, PENDING));
   if (!p) return result(ctx, { ok: false, title: 'Scan again', error: 'Scan the code on the screen to check in.' });
-  const m = await env.DB.prepare("SELECT m.*, c.code AS course_code, c.title AS course_title, a.slug, a.name AS account_name, a.student_cap FROM meetings m JOIN courses c ON c.id = m.course_id JOIN accounts a ON a.id = m.account_id WHERE m.id = ?").bind(p.mid).first();
+  const m = await env.DB.prepare("SELECT m.*, c.code AS course_code, c.title AS course_title, a.slug, a.name AS account_name, a.student_cap, a.timezone FROM meetings m JOIN courses c ON c.id = m.course_id JOIN accounts a ON a.id = m.account_id WHERE m.id = ?").bind(p.mid).first();
   if (!m) return result(ctx, { ok: false, title: 'Scan again', error: 'This check-in was not found.' });
 
   const cookies = [];
@@ -244,7 +244,7 @@ export async function done(ctx) {
   const r = await checkinWithDevice(env, person, m, device, p.at);
   if (r.ok) cookies.push(pendingCookie(request, '', 0));
   return result(ctx, r.ok
-    ? { ok: true, title: r.already ? 'Already checked in' : 'You are checked in', course: m.course_code, courseTitle: m.course_title, name: person.name }
+    ? { ok: true, title: r.already ? 'Already checked in' : 'You are checked in', course: m.course_code, courseTitle: m.course_title, name: person.name, stamp: `${fmtClock(new Date(), tzOf(m))} ${tzLabel(tzOf(m))}` }
     : { ok: false, title: r.reason === 'new_phone' ? 'See your lecturer' : r.reason === 'shared_phone' ? 'Use your own phone' : 'Not checked in', error: r.error, phone: r.reason === 'new_phone' }, cookies);
 }
 
@@ -279,7 +279,7 @@ function result(ctx, r, cookies = []) {
         <div class="coin" aria-hidden="true"><div class="face front"><svg viewBox="0 0 52 52"><circle class="c" cx="26" cy="26" r="24"/><path class="t" d="M14 27l8 8 16-17"/></svg></div><div class="face back"></div></div>
         <div class="burst" aria-hidden="true">${raw(Array.from({ length: 14 }, (_, i) => `<i style="--a:${i * (360 / 14)}deg;--d:${(i % 4) * 40}ms"></i>`).join(''))}</div>
         <h1>${r.title}</h1><p class="big-course">${r.course}</p><p class="muted">${r.courseTitle}</p>
-        <p class="stamp">${r.name} &middot; ${new Date().toISOString().slice(11, 16)} UTC</p></section>`
+        <p class="stamp">${r.name} &middot; ${r.stamp || ''}</p></section>`
     : html`<section class="qr-card warn"><div class="warn-icon" aria-hidden="true">${r.phone ? raw('&#128241;') : '!'}</div><h1>${r.title}</h1><p>${r.error}</p>
         ${r.phone ? html`<p class="muted">Show this screen to your lecturer. Once they approve the phone, scan the code again.</p>` : ''}</section>`;
   const res = page({ title: r.title, person: ctx.person, body });

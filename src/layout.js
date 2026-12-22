@@ -280,6 +280,8 @@ function accountNav(account, access, active) {
   if (access?.student) items.push(['/attendance', 'Attendance']);
   items.push(['/reports', access?.staff ? 'Reports' : 'My progress'], ['/staff', 'Staff']);
   if (access?.setsDates) items.push(['/semester', 'Semester dates']);
-  if (access?.manage || access?.lecturer) items.push(['/people', access?.manage ? 'People' : 'Join requests']);
+  if (access?.manage || access?.lecturer) items.push(['/people', access?.manage ? 'People' : 'Students joining']);
+  if (access?.member) items.push(['/notifications', 'Notifications']);
+  if (access?.manage) items.push(['/settings', 'Settings']);
   return html`<nav class="side">${items.map(([p, label]) => html`<a href="${base + p}" class="${active === p ? 'on' : ''}">${label}</a>`)}</nav>`;
 }

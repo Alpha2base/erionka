@@ -1,7 +1,7 @@
 // The account home page: a greeting, how far into the semester we are, and small tiles for each part
 // of the app with a live number on each. Tiles depend on the person's roles.
 
-import { html, raw, fmtTime } from './util.js';
+import { html, raw, fmtTime, tzOf, local } from './util.js';
 import { slotsFor, myCourseIds } from './data.js';
 import { findClashes } from './timetable.js';
 import { GUIDE, guideRoleFor } from './guide.js';
@@ -25,8 +25,7 @@ export const icon = (name) => raw(`<svg viewBox="0 0 24 24" aria-hidden="true">$
 const tile = ({ href, ic, label, value, sub = '', tone = '' }) => html`<a class="tile ${tone ? `t-${tone}` : ''}" href="${href}" data-tilt>
   <span class="ti">${icon(ic)}</span><span class="tl">${label}</span><b class="tv">${value}</b><small>${sub}</small></a>`;
 
-function greeting(name) {
-  const h = (new Date().getUTCHours() + 1) % 24; // West Africa Time
+function greeting(name, h) {
   const part = h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
   return `${part}, ${String(name || '').replace(/\s*\(.*\)$/, '').split(/\s+/).filter((w) => !/^(dr|prof|mr|mrs|ms|miss)\.?$/i.test(w))[0] || 'there'}`;
 }
@@ -35,9 +34,10 @@ export async function dashboard(ctx, sem) {
   const { env, account, access, person } = ctx;
   const base = `/a/${account.slug}`;
   const now = new Date();
-  const today = now.toISOString().slice(0, 10);
+  const here = local(now, tzOf(account)); // the account's own time zone
+  const today = here.date;
   const in7 = new Date(now.getTime() + 7 * 864e5).toISOString();
-  const weekday = ((now.getUTCDay() + 6) % 7) + 1;
+  const weekday = here.weekday;
 
   // Semester progress.
   let progress = '';
@@ -61,7 +61,7 @@ export async function dashboard(ctx, sem) {
   const allSlots = await slotsFor(env, account.id, sem?.id);
   const slots = allSlots.filter((s) => mineOrAll(s.course_id) && (s.on_date ? s.on_date === today : s.day === weekday));
   slots.sort((a, b) => a.start_min - b.start_min);
-  const nowMin = (now.getUTCHours() + 1) * 60 + now.getUTCMinutes();
+  const nowMin = here.minutes;
   const next = slots.find((s) => s.end_min > nowMin);
   const events = (await env.DB.prepare(`SELECT COUNT(*) AS n FROM events WHERE account_id = ? AND end_date >= ? AND start_date <= ? ${access.staff ? '' : "AND visibility != 'staff'"}`)
     .bind(account.id, today, in7.slice(0, 10)).first()).n;
@@ -121,6 +121,6 @@ export async function dashboard(ctx, sem) {
   if (access.setsDates) tiles.push({ href: `${base}/semester`, ic: 'flag', label: 'Semester dates', value: sem ? raw('&check;') : '!', sub: sem ? 'set' : 'not set yet', tone: sem ? '' : 'bad' });
   tiles.push({ href: `${base}/staff`, ic: 'people', label: 'Staff', value: raw('&rarr;'), sub: 'directory' });
 
-  return html`<section class="dash"><div class="hello"><h1>${greeting(person.name)}</h1><p class="muted">${account.name}</p></div>${progress}
+  return html`<section class="dash"><div class="hello"><h1>${greeting(person.name, here.hour)}</h1><p class="muted">${account.name}</p></div>${progress}
     <div class="tiles">${tiles.map(tile)}</div></section>`;
 }

@@ -105,7 +105,7 @@ export const clearCookie = (request, name = COOKIE) => `${name}=; Path=/; HttpOn
 export async function currentPerson(request, env) {
   const pid = await readSession(env, getCookie(request, COOKIE));
   if (!pid) return null;
-  return env.DB.prepare('SELECT id, email, name, picture, phone FROM people WHERE id = ?').bind(pid).first();
+  return env.DB.prepare('SELECT id, email, name, picture, phone, notify_channel FROM people WHERE id = ?').bind(pid).first();
 }
 
 export function isOwner(env, person) {

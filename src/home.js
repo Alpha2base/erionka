@@ -1,6 +1,6 @@
 // Pages outside any one account: landing, sign-in, my page, opening an account, joining one, check-in.
 
-import { html, raw, form, redirect, nowIso, slugify, shortCode, randomId, fmtTime, json, HttpError, parseLevel, levelInput, LEVEL_ERROR } from './util.js';
+import { html, raw, form, redirect, nowIso, slugify, shortCode, randomId, fmtTime, json, HttpError, parseLevel, levelInput, LEVEL_ERROR, tzOf, local } from './util.js';
 import { page } from './layout.js';
 import { ROLE_LABELS } from './roles.js';
 import { googleConfigured, isOwner } from './auth.js';
@@ -73,11 +73,11 @@ export async function me(ctx) {
     accounts.get(r.slug).roles.push(ROLE_LABELS[r.role] + (r.scope ? ` (${r.scope} level)` : ''));
   }
   // Today's classes across every account where this person studies.
-  const today = ((new Date().getUTCDay() + 6) % 7) + 1;
   const classes = [];
   for (const a of accounts.values()) {
     if (!a.roles.includes(ROLE_LABELS.student)) continue;
-    const acc = await env.DB.prepare('SELECT id FROM accounts WHERE slug = ?').bind(a.slug).first();
+    const acc = await env.DB.prepare('SELECT id, timezone FROM accounts WHERE slug = ?').bind(a.slug).first();
+    const today = local(new Date(), tzOf(acc)).weekday;
     const sem = await currentSemester(env, acc.id);
     const { results: reg } = await env.DB.prepare('SELECT course_id FROM registrations WHERE account_id = ? AND person_id = ?').bind(acc.id, person.id).all();
     const ids = new Set(reg.map((r) => r.course_id));

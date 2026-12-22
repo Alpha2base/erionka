@@ -1,7 +1,7 @@
 // Calendar: month, week and day views of events, semester dates and timetabled classes.
 // Weekly classes are laid out on every matching day of the lecture period, except holidays and closures.
 
-import { html, form, redirect, nowIso, isIsoDate, fmtDate, fmtTime, HttpError, parseLevel, levelInput, LEVEL_ERROR } from './util.js';
+import { html, form, redirect, nowIso, isIsoDate, fmtDate, fmtTime, HttpError, parseLevel, levelInput, LEVEL_ERROR, tzOf, local } from './util.js';
 import { page } from './layout.js';
 import { slotsFor, studentRecord, myCourseIds } from './data.js';
 
@@ -94,7 +94,7 @@ export async function calendar(ctx) {
   const { env, account, access, person, request, url } = ctx;
   need(access.member);
   if (request.method === 'POST') return addEvent(ctx);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = local(new Date(), tzOf(account)).date; // today in the account's time zone
   const view = ['month', 'week', 'day'].includes(url.searchParams.get('view')) ? url.searchParams.get('view') : 'month';
   const date = isIsoDate(url.searchParams.get('date')) ? url.searchParams.get('date') : today;
   const level = url.searchParams.get('level') || '';

@@ -15,6 +15,7 @@ import { calendar } from './calendar.js';
 import { assessments, assessment, marks, materialsPost, FRAME_HOSTS } from './teaching.js';
 import { reports, attendancePage, directory, savePhone } from './reports.js';
 import { ownerConsole } from './owner.js';
+import { notificationsPage, accountSettings, accountPrivacy, profileSettings } from './notify.js';
 import { scan, done, livePage, liveStatus, closeMeeting, decideDevice } from './qr.js';
 import { personFromDevice } from './auth.js';
 import { demoPage, demoSignIn } from './demo.js';
@@ -70,6 +71,7 @@ async function route(request, env) {
   if (path === '/logout' && method === 'POST') return redirect('/', 303, { 'set-cookie': clearCookie(request) });
   if (path === '/privacy') return privacy(ctx);
   if (path === '/me/phone' && method === 'POST') return savePhone(ctx);
+  if (path === '/me/settings') return profileSettings(ctx);
   if (path === '/me') return me(ctx);
   if (path === '/new') return openAccount(ctx);
   if (path === '/join') return join(ctx);
@@ -96,6 +98,9 @@ async function route(request, env) {
     if (rest === '/reports') return reports(actx);
     if (rest === '/attendance') return attendancePage(actx);
     if (rest === '/staff') return directory(actx);
+    if (rest === '/notifications') return notificationsPage(actx);
+    if (rest === '/settings') return accountSettings(actx);
+    if (rest === '/privacy') return accountPrivacy(actx);
     if (rest === '/assessments') return assessments(actx);
     const as = /^\/assessments\/(\d+)(\/marks)?$/.exec(rest);
     if (as) { if (!access.member) throw new HttpError(403, 'You are not a member of this account.'); return as[2] ? marks(actx, Number(as[1])) : assessment(actx, Number(as[1])); }

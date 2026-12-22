@@ -6,7 +6,7 @@
 
 import { wantExport, exportBar, exportResponse } from './export.js';
 import { openQr } from './qr.js';
-import { html, form, redirect, nowIso, shortCode, fmtDate, HttpError } from './util.js';
+import { html, form, redirect, nowIso, shortCode, fmtDate, HttpError, tzOf, tzLabel, local, fmtWhen, fmtClock, zonedToUtc } from './util.js';
 import { page } from './layout.js';
 import { audit } from './data.js';
 import { courseRights } from './teaching.js';
@@ -26,7 +26,8 @@ async function courseFor(ctx, courseId) {
 
 // The "Take attendance" form shown on a course page.
 export function takeForm(account, course) {
-  const local = new Date(Date.now() + 60 * 60e3).toISOString().slice(0, 16); // West Africa Time (UTC+1) by default
+  const tz = tzOf(account);
+  const now = local(new Date(), tz).input; // the account's own time zone
   return html`<form class="box wide take" method="post" action="/a/${account.slug}/courses/${course.id}/attendance">
     <fieldset class="how"><legend>How do students check in?</legend>
       <label class="opt"><input type="radio" name="mode" value="qr" checked> <span><b>Scan the QR code</b><small>A moving code on the projector; a typed code is shown too, for phones without a camera.</small></span></label>
@@ -34,7 +35,7 @@ export function takeForm(account, course) {
       <label class="opt"><input type="radio" name="mode" value="manual"> <span><b>Mark by hand</b><small>Tick names on a register. Works with no phones and no internet in the hall.</small></span></label>
     </fieldset>
     <div class="row"><label>Open for (QR or code)<select name="minutes">${DURATIONS.map((m) => html`<option value="${m}" ${m === 15 ? 'selected' : ''}>${m} minutes</option>`)}</select></label>
-      <label>Class date and time (by hand, WAT)<input type="datetime-local" name="when" value="${local}"></label></div>
+      <label>Class date and time (by hand, ${tzLabel(tz)})<input type="datetime-local" name="when" value="${now}"></label></div>
     <button>Start</button></form>`;
 }
 
@@ -44,8 +45,8 @@ export async function takeAttendance(ctx, courseId) {
   const f = await form(request);
   const minutes = DURATIONS.includes(Number(f.minutes)) ? Number(f.minutes) : 15;
   if (f.mode === 'manual') {
-    // datetime-local is in West Africa Time (UTC+1).
-    const t = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(f.when || '') ? new Date(Date.parse(f.when + ':00Z') - 60 * 60e3) : new Date();
+    // datetime-local is typed in the account's time zone.
+    const t = zonedToUtc(f.when, tzOf(account)) || new Date();
     if (Number.isNaN(t.getTime()) || t > new Date(Date.now() + 864e5)) return go(ctx, `/courses/${c.id}`, 'Error: choose the date and time of the class.');
     const at = t.toISOString();
     const r = await env.DB.prepare("INSERT INTO meetings (account_id, course_id, code, opens_at, closes_at, created_by, created_at, mode) VALUES (?, ?, '-', ?, ?, ?, ?, 'manual')")
@@ -98,19 +99,20 @@ export async function register(ctx, mid) {
   const open = m.mode !== 'manual' && m.opens_at <= now && m.closes_at > now;
   const present = list.filter((s) => s.at).length;
   const how = (s) => s.method ? METHODS[s.method] : s.device ? METHODS.scan : s.at ? METHODS.code : '';
+  const tz = tzOf(account);
   const fx = wantExport(url);
-  if (fx) return exportResponse(fx, { filename: `${m.course_code}-register-${m.opens_at.slice(0, 10)}`, title: `${m.course_code} register, ${fmtDate(m.opens_at.slice(0, 10))} ${m.opens_at.slice(11, 16)} UTC`,
+  if (fx) return exportResponse(fx, { filename: `${m.course_code}-register-${m.opens_at.slice(0, 10)}`, title: `${m.course_code} register, ${fmtWhen(m.opens_at, tz)}`,
     subtitle: `${m.course_title} · ${account.name} · ${MODES[m.mode] || 'Typed code'} · ${present} of ${list.length} present`,
-    sheets: [{ name: 'Register', columns: ['Matric', 'Name', 'Present', 'How', 'Marked by', 'Time (UTC)', 'Sent offline'],
-      rows: list.map((s) => [s.matric || '', s.name, s.at ? 'Present' : 'Absent', how(s), s.marked_by_name || '', s.at ? s.at.slice(11, 16) : '', s.offline ? 'Yes' : '']) }] });
+    sheets: [{ name: 'Register', columns: ['Matric', 'Name', 'Present', 'How', 'Marked by', `Time (${tzLabel(tz)})`, 'Sent offline'],
+      rows: list.map((s) => [s.matric || '', s.name, s.at ? 'Present' : 'Absent', how(s), s.marked_by_name || '', s.at ? fmtClock(s.at, tz) : '', s.offline ? 'Yes' : '']) }] });
   const q = (url.searchParams.get('q') || '').trim().toLowerCase();
   const shown = q ? list.filter((s) => `${s.name} ${s.matric || ''}`.toLowerCase().includes(q)) : list;
   const host = new URL(request.url).host;
   const body = html`<p class="crumbs"><a href="/a/${account.slug}/courses/${m.course_id}">${m.course_code}</a> › Register</p>
-    <div class="cal-bar"><h1>${m.course_code} · ${fmtDate(m.opens_at.slice(0, 10))} ${m.opens_at.slice(11, 16)} UTC</h1>
+    <div class="cal-bar"><h1>${m.course_code} · ${fmtWhen(m.opens_at, tz)}</h1>
       <span class="tag">${MODES[m.mode] || 'Typed code'}</span></div>
     ${open && m.mode === 'code' ? html`<div class="card codeboard"><div class="k">Go to <b>${host}/checkin</b> and type</div><div class="bigcode">${m.code}</div>
-      <div class="k">Open until ${m.closes_at.slice(11, 16)} UTC. Reload this page to see who has checked in.</div></div>` : ''}
+      <div class="k">Open until ${fmtClock(m.closes_at, tz)} ${tzLabel(tz)}. Reload this page to see who has checked in.</div></div>` : ''}
     ${open && m.mode === 'qr' ? html`<p><a class="btn" href="/a/${account.slug}/meetings/${m.id}/live">Show the QR code on the projector</a></p>` : ''}
     <div class="cards"><div class="card"><div class="k">Present</div><div class="v">${present}</div><div class="k">of ${list.length} registered</div></div>
       <div class="card"><div class="k">Rate</div><div class="v">${list.length ? Math.round((present / list.length) * 100) : 0}%</div></div>
@@ -122,7 +124,7 @@ export async function register(ctx, mid) {
     <table><tr><th>Present</th><th>Matric</th><th>Name</th><th>How</th><th>Time</th></tr>
     ${shown.map((s) => html`<tr class="${s.at ? 'here' : ''}"><td><label class="tick-big"><input type="checkbox" name="present" value="${s.id}" ${s.at ? 'checked' : ''} ${rights.teach ? '' : 'disabled'} aria-label="${s.name} present"></label></td>
       <td>${s.matric || ''}</td><td>${s.name}</td><td class="small">${how(s)}${s.marked_by_name ? html` <span class="muted">(${s.marked_by_name})</span>` : ''}${s.offline ? html` <span class="tag">offline</span>` : ''}</td>
-      <td class="small">${s.at ? `${s.at.slice(11, 16)} UTC` : html`<span class="muted">absent</span>`}</td></tr>`)}</table>
+      <td class="small">${s.at ? fmtClock(s.at, tz) : html`<span class="muted">absent</span>`}</td></tr>`)}</table>
     ${q ? html`${list.filter((s) => !shown.includes(s) && s.at).map((s) => html`<input type="hidden" name="present" value="${s.id}">`)}` : ''}
     ${rights.teach ? html`<p><button>Save register</button></p><p class="muted small">Unticking a student removes their check-in, even a scanned one. Every change is recorded.</p>` : ''}</form>`;
   return page({ title: `${m.course_code} register`, person: ctx.person, account, access: ctx.access, active: '/courses', body, flash: url.searchParams.get('msg') || '' });
