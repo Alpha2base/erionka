@@ -251,6 +251,7 @@ fieldset.rolepick{border:0;padding:0;margin:0;display:grid;grid-template-columns
 /* attendance */
 form.take .how,form .how{display:grid;gap:8px;border:0;padding:0;margin:0}.how .opt span{display:flex;flex-direction:column}.how .opt small{color:var(--muted);font-size:13px}
 .modcard form.box{max-width:none;background:transparent;box-shadow:none;border:0;padding:0;margin-top:10px;backdrop-filter:none}.modcard form.box button{width:auto;justify-self:start}.modcard .btns{display:flex;gap:8px;flex-wrap:wrap}.reach{margin:6px 0 0;padding-left:18px}.notice.unread{border-left:3px solid var(--accent)}form.arow{display:flex;align-items:center;gap:12px}
+.spots{display:grid;gap:10px;max-width:620px}.spot{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}.spot b{display:block;font-size:20px}.spot small{color:var(--muted)}
 .codeboard{text-align:center;padding:22px}.bigcode{font:800 clamp(48px,10vw,104px)/1.1 ui-monospace,Menlo,monospace;letter-spacing:.14em;background:linear-gradient(135deg,var(--accent),var(--accent2));-webkit-background-clip:text;background-clip:text;color:transparent;margin:8px 0}
 .register tr.here td{background:rgba(16,185,129,.07)}.tick-big input{width:22px;height:22px;accent-color:var(--good)}
 /* analytics */

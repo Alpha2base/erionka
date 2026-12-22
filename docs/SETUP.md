@@ -33,13 +33,16 @@ Once Google sign-in (step 3) works, sign in at `/owner/login`. The owner console
 
 The app asks Google only for `openid email profile`. Until the app is published in Google's console, only test users you list there can sign in; that is fine for the pilot.
 
-## 4. Moving to your own subdomain later
+## 4. Your own address
 
-1. Add the domain to Cloudflare.
-2. Add a route in `wrangler.toml`, for one address `routes = [{ pattern = "app.example.com", custom_domain = true }]`, or for a subdomain per department a wildcard DNS record `*.example.com` plus `routes = [{ pattern = "*.example.com/*", zone_name = "example.com" }]`.
-3. Add `https://<new address>/auth/callback` to the Google client's redirect URIs.
+The live site is erionka.com. For another copy:
 
-The same database and data serve the new address; people sign in once more.
+1. Add the domain to the same Cloudflare account as the Worker.
+2. Workers › erionka › Settings › Domains & Routes: add the domain and `www` as custom domains.
+3. Add `https://<your domain>/auth/callback` to the Google client's redirect URIs, and the domain to Branding › Authorized domains.
+4. Set `MAIN_HOST` in `wrangler.toml`. www goes to it at once. The workers.dev address goes to it after the first successful Google sign-in on the new address, so a missed step 3 cannot lock you out.
+
+The same database and data serve the new address. People sign in once more, and any phone already secured must be secured again.
 
 ## 5. Backups
 

@@ -9,6 +9,7 @@ import { audit, slotsFor, currentSemester } from './data.js';
 import { scanLater } from './qr.js';
 import { phoneState, verifySigned, nonceState, nonceStmt, passkeyForPage, passkeyScripts, deviceLabel } from './passkey.js';
 import { icon } from './dashboard.js';
+import { spotBlock } from './spot.js';
 import { handbookFor, GUIDE } from './guide.js';
 import { profileForm } from './settings.js';
 import { siteDetails } from './site.js';
@@ -230,6 +231,8 @@ export async function recordCheckin(env, person, code, atIso, now = new Date(), 
   if (now - new Date(m.closes_at) > 864e5) return { ok: false, error: 'This check-in arrived more than a day late.' };
   const reg = await env.DB.prepare('SELECT 1 FROM registrations WHERE course_id = ? AND person_id = ? AND account_id = ?').bind(m.course_id, person.id, m.account_id).first();
   if (!reg) return { ok: false, error: `You are not registered for ${m.course_code}.` };
+  const block = await spotBlock(env, m.id, person.id);
+  if (block) return { ok: false, error: block };
   if (device && (await env.DB.prepare("SELECT 1 WHERE EXISTS (SELECT 1 FROM devices WHERE id = ? AND person_id <> ? AND status = 'active') OR EXISTS (SELECT 1 FROM checkins WHERE meeting_id = ? AND device = ? AND person_id <> ?)").bind(device.hash, person.id, m.id, device.hash, person.id).first())) {
     return { ok: false, error: 'This phone is already used by another student. Each student checks in on their own phone. See your lecturer.' };
   }

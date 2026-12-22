@@ -8,6 +8,7 @@ import { wantExport, exportBar, exportResponse } from './export.js';
 import { openQr } from './qr.js';
 import { html, form, redirect, nowIso, shortCode, fmtDate, HttpError } from './util.js';
 import { page } from './layout.js';
+import { canPick } from './spot.js';
 import { audit } from './data.js';
 import { courseRights } from './teaching.js';
 import { tzOf, tzShort, toLocalInput, fromLocalInput, localTime, localDate } from './tz.js';
@@ -17,6 +18,7 @@ const go = (ctx, path, msg) => redirect(`/a/${ctx.account.slug}${path}${msg ? `$
 export const METHODS = { scan: 'Scanned QR', code: 'Typed code', manual: 'Marked by hand' };
 export const MODES = { qr: 'QR code', code: 'Typed code', manual: 'Register by hand' };
 export const modeLabel = (m) => (m.qr_static ? 'Fixed QR code' : MODES[m.mode] || 'Typed code');
+const SPOT = { here: 'Here', missing: 'Not here' };
 const DURATIONS = [5, 10, 15, 20, 30, 45, 60];
 
 async function courseFor(ctx, courseId) {
@@ -123,16 +125,17 @@ export async function register(ctx, mid) {
   const rights = await courseRights(ctx, { id: m.course_id });
   need(rights.view || ctx.access.oversight, 'Only the course’s lecturers and moderators can see this register.');
   const { results: list } = await env.DB.prepare(`SELECT p.id, p.name, st.matric, k.at, k.method, k.offline, k.device, k.passkey_id, p.passkey_unsupported,
-      (SELECT 1 FROM phone_requests q WHERE q.person_id = p.id AND q.decision = 'approved' AND q.completed_at IS NULL AND q.effective_at > ?) AS changing, mb.name AS marked_by_name
+      (SELECT 1 FROM phone_requests q WHERE q.person_id = p.id AND q.decision = 'approved' AND q.completed_at IS NULL AND q.effective_at > ?) AS changing, mb.name AS marked_by_name, sp.result AS spot
     FROM registrations r JOIN people p ON p.id = r.person_id LEFT JOIN students st ON st.person_id = p.id AND st.account_id = r.account_id
-    LEFT JOIN checkins k ON k.meeting_id = ? AND k.person_id = p.id LEFT JOIN people mb ON mb.id = k.marked_by
-    WHERE r.course_id = ? AND r.account_id = ? ORDER BY st.matric, p.name`).bind(nowIso(), m.id, m.course_id, account.id).all();
+    LEFT JOIN checkins k ON k.meeting_id = ? AND k.person_id = p.id LEFT JOIN people mb ON mb.id = k.marked_by LEFT JOIN spot_checks sp ON sp.meeting_id = ? AND sp.person_id = p.id
+    WHERE r.course_id = ? AND r.account_id = ? ORDER BY st.matric, p.name`).bind(nowIso(), m.id, m.id, m.course_id, account.id).all();
 
   if (request.method === 'POST') {
     need(rights.teach, 'Only the course’s lecturers can change the register.');
     const fd = await request.formData();
     const all = fd.get('action') === 'all';
-    const want = new Set(all ? list.map((s) => s.id) : fd.getAll('present').map(String));
+    // "Everyone" leaves out those who were not in the room at a spot check; a lecturer can still tick them by name.
+    const want = new Set(all ? list.filter((s) => s.spot !== 'missing').map((s) => s.id) : fd.getAll('present').map(String));
     const now = nowIso();
     const add = list.filter((s) => want.has(s.id) && !s.at);
     // Only students the lecturer saw as present can be unticked: someone who scanned while the page was open stays.
@@ -163,8 +166,8 @@ export async function register(ctx, mid) {
   const fx = wantExport(url);
   if (fx) return exportResponse(fx, { filename: `${m.course_code}-register-${m.opens_at.slice(0, 10)}`, title: `${m.course_code} register, ${fmtDate(localDate(m.opens_at, tz))} ${localTime(m.opens_at, tz)} ${tzShort(tz)}`,
     subtitle: `${m.course_title} · ${account.name} · ${modeLabel(m)} · ${present} of ${list.length} present`,
-    sheets: [{ name: 'Register', columns: ['Matric', 'Name', 'Present', 'How', 'Phone unlocked', 'Marked by', `Time (${tzShort(tz)})`, 'Sent offline'],
-      rows: list.map((s) => [s.matric || '', s.name, s.at ? 'Present' : 'Absent', how(s), s.passkey_id ? 'Yes' : '', s.marked_by_name || '', s.at ? localTime(s.at, tz) : '', s.offline ? 'Yes' : '']) }] });
+    sheets: [{ name: 'Register', columns: ['Matric', 'Name', 'Present', 'How', 'Phone unlocked', 'Marked by', 'Spot check', `Time (${tzShort(tz)})`, 'Sent offline'],
+      rows: list.map((s) => [s.matric || '', s.name, s.at ? 'Present' : 'Absent', how(s), s.passkey_id ? 'Yes' : '', s.marked_by_name || '', SPOT[s.spot] || '', s.at ? localTime(s.at, tz) : '', s.offline ? 'Yes' : '']) }] });
   const q = (url.searchParams.get('q') || '').trim().toLowerCase();
   const shown = q ? list.filter((s) => `${s.name} ${s.matric || ''}`.toLowerCase().includes(q)) : list;
   const host = new URL(request.url).host;
@@ -179,6 +182,7 @@ export async function register(ctx, mid) {
       <div class="card"><div class="k">Rate</div><div class="v">${list.length ? Math.round((present / list.length) * 100) : 0}%</div></div>
       <div class="card"><div class="k">Phone unlocked</div><div class="v">${list.filter((s) => s.passkey_id).length}</div></div>
       <div class="card"><div class="k">Marked by hand</div><div class="v">${list.filter((s) => s.method === 'manual').length}</div></div></div>
+    ${rights.teach && canPick(m) ? html`<p><a class="btn quiet" href="/a/${account.slug}/meetings/${m.id}/spot">Spot check</a> <span class="muted small">Pick a few names at random and see who is really here.</span></p>` : ''}
     ${exportBar(url, 'Download register')}
     <form class="filter" method="get"><label>Find a student <input name="q" value="${q}" placeholder="Name or matric"></label> <button class="quiet">Find</button>${q ? html` <a class="btn quiet" href="?">Clear</a>` : ''}</form>
     ${rights.teach ? html`<form method="post" class="inline"><input type="hidden" name="action" value="all"><button class="quiet">Mark everyone present</button></form>
@@ -186,7 +190,7 @@ export async function register(ctx, mid) {
     <form method="post" class="register">
     <table><tr><th>Present</th><th>Matric</th><th>Name</th><th>How</th><th>Time</th></tr>
     ${shown.map((s) => html`<tr class="${s.at ? 'here' : ''}"><td><label class="tick-big"><input type="checkbox" name="present" value="${s.id}" ${s.at ? 'checked' : ''} ${rights.teach ? '' : 'disabled'} aria-label="${s.name} present"></label></td>
-      <td>${s.matric || ''}</td><td>${s.name}</td><td class="small">${how(s)}${s.marked_by_name ? html` <span class="muted">(${s.marked_by_name})</span>` : ''}${s.passkey_id ? html` <span class="tag">verified</span>` : ''}${s.offline ? html` <span class="tag">offline</span>` : ''}${s.changing ? html` <span class="tag warn-tag">phone change pending</span>` : s.passkey_unsupported ? html` <span class="tag">phone cannot be secured</span>` : ''}</td>
+      <td>${s.matric || ''}</td><td>${s.name}</td><td class="small">${how(s)}${s.marked_by_name ? html` <span class="muted">(${s.marked_by_name})</span>` : ''}${s.passkey_id ? html` <span class="tag">verified</span>` : ''}${s.offline ? html` <span class="tag">offline</span>` : ''}${s.spot ? html` <span class="tag ${s.spot === 'here' ? 'ok-tag' : 'bad-tag'}">spot check: ${SPOT[s.spot].toLowerCase()}</span>` : ''}${s.changing ? html` <span class="tag warn-tag">phone change pending</span>` : s.passkey_unsupported ? html` <span class="tag">phone cannot be secured</span>` : ''}</td>
       <td class="small">${s.at ? `${localTime(s.at, tz)}` : html`<span class="muted">absent</span>`}</td></tr>`)}</table>
     ${list.filter((s) => s.at).map((s) => html`<input type="hidden" name="was" value="${s.id}">`)}
     ${q ? html`${list.filter((s) => !shown.includes(s) && s.at).map((s) => html`<input type="hidden" name="present" value="${s.id}">`)}` : ''}
