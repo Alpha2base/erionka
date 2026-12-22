@@ -9,6 +9,7 @@ import { COUNTRIES, ZONES, countryByCode, tzForCountry, validTz, tzOf, tzShort, 
 import { CHANNELS, waNumber } from './notify.js';
 import { isOwner } from './auth.js';
 import { siteDetails } from './site.js';
+import { PASSKEY_MODES } from './passkey.js';
 import { gapsIn, privacyDraft } from './privacy-draft.js';
 
 const need = (ok, msg = 'You do not have access to this page.') => { if (!ok) throw new HttpError(403, msg); };
@@ -38,6 +39,12 @@ export async function accountSettings(ctx) {
       await audit(env, account.id, person.id, 'settings.timezone', `${c[0]} ${tz}`);
       return go(ctx, '/settings', `Saved: ${c[1]}, times shown in ${tz.replace(/_/g, ' ')} (${tzShort(tz)}).`);
     }
+    if (f.action === 'checkin') {
+      if (!PASSKEY_MODES[f.passkey_mode]) return go(ctx, '/settings', 'Error: choose off, optional or required.');
+      await env.DB.prepare('UPDATE accounts SET passkey_mode = ? WHERE id = ?').bind(f.passkey_mode, account.id).run();
+      await audit(env, account.id, person.id, 'settings.passkey', f.passkey_mode);
+      return go(ctx, '/settings', `Phone unlock at check-in: ${PASSKEY_MODES[f.passkey_mode][0].toLowerCase()}.`);
+    }
     if (f.action === 'privacy') {
       const notice = String(f.privacy_notice || '').replace(/\r\n/g, '\n').trim().slice(0, MAX_NOTICE);
       await env.DB.prepare('UPDATE accounts SET privacy_notice = ? WHERE id = ?').bind(notice || null, account.id).run();
@@ -56,6 +63,11 @@ export async function accountSettings(ctx) {
       <label>Time zone<select name="timezone"><option value="auto" ${auto ? 'selected' : ''}>Use the country’s time zone</option>${ZONES.map((z) => html`<option value="${z}" ${!auto && z === tz ? 'selected' : ''}>${z.replace(/_/g, ' ')}</option>`)}</select></label>
       <p class="muted small">Every time in this account is shown and typed in this zone: today’s classes, assessment opening and due times, registers and exports. It is now ${localTime(now, tz)} ${tzShort(tz)} on ${fmtDate(localDate(now, tz))}.</p>
       <button>Save</button></form>
+    <h2 id="checkin">Phone unlock at check-in</h2>
+    <form class="box" method="post"><input type="hidden" name="action" value="checkin"><fieldset class="how"><legend>Do students unlock their phone to check in?</legend>
+      ${Object.entries(PASSKEY_MODES).map(([k, [l, what]]) => html`<label class="opt"><input type="radio" name="passkey_mode" value="${k}" ${k === account.passkey_mode ? 'checked' : ''}> <span><b>${l}</b><small>${what}</small></span></label>`)}</fieldset>
+      <p class="muted small">Start with Optional. Move to Required once most students have secured a phone: see <a href="/a/${account.slug}/phones">Phones</a>. Fingerprints and faces never reach Erionka.</p>
+      <button>Save</button></form>
     <h2>Privacy notice</h2>
     <p class="muted">Your department is the data controller for its records. Write the notice your students and staff should read: what you keep, why, who sees it, how long you keep it and who to contact. Leave a blank line between paragraphs. It is published at <a href="/privacy/${account.slug}">/privacy/${account.slug}</a> — share that link with your students and staff.</p>
     <form class="box wide" method="post"><input type="hidden" name="action" value="privacy">
@@ -69,6 +81,9 @@ const DEFAULT_PRIVACY = `Each university, faculty or department decides what inf
 
 We collect your name, email address and profile picture from Google sign-in, and the academic records your institution keeps here (courses, timetable, attendance, assessments). We do not sell data or show advertising.`;
 
+// Always shown, whatever text the owner published: it describes what the code itself does.
+const PHONE_PRIVACY = html`<h2>Unlocking your phone to check in</h2><p>Your fingerprint, face and PIN never leave your phone. Erionka never receives or stores them. When you secure your phone we keep a public key and its ID, a name for the phone, whether your Google or Apple account syncs it, and the dates it was made and last used.</p>`;
+
 export const platformPrivacy = async (env) => (await env.DB.prepare("SELECT value FROM settings WHERE key = 'privacy_notice'").first())?.value || '';
 
 // /privacy: the platform notice (the owner edits it on the owner console). /privacy/<slug>: an account's own notice.
@@ -80,9 +95,9 @@ export async function privacyPage(ctx, slug = null) {
     if (!acc) throw new HttpError(404, 'No account at this address.');
     return page({ title: `Privacy: ${acc.name}`, person, body: html`<h1>Privacy notice</h1><p class="muted">${acc.name}${acc.institution && acc.institution !== acc.name ? ` · ${acc.institution}` : ''}</p>
       ${acc.privacy_notice ? paragraphs(acc.privacy_notice) : html`<p class="muted">This account has not published its own notice yet. The platform notice applies:</p>${paragraphs(platform)}`}
-      ${acc.privacy_notice ? html`<h2>The platform</h2>${paragraphs(platform)}` : ''}` });
+      ${acc.privacy_notice ? html`<h2>The platform</h2>${paragraphs(platform)}` : ''}${PHONE_PRIVACY}` });
   }
-  return page({ title: 'Privacy', person, body: html`<h1>Privacy</h1>${paragraphs(platform)}
+  return page({ title: 'Privacy', person, body: html`<h1>Privacy</h1>${paragraphs(platform)}${PHONE_PRIVACY}
     ${(await platformPrivacy(env)) ? '' : html`<p class="muted">Pilot notice: this is a pilot. The full privacy policy will be published here before any real department's data is added.</p>`}` });
 }
 

@@ -7,7 +7,7 @@ import { page } from './layout.js';
 import { ROLE_LABELS } from './roles.js';
 import { currentSemester, studentCount, slotsFor, studentRecord, audit, courseTeam, myCourseIds, cleanProgramme, programmeTypes, categoryFor, parseProgrammeTypes, formatProgrammeTypes } from './data.js';
 import { materialsSection, courseRights } from './teaching.js';
-import { takeForm, MODES } from './attendance.js';
+import { takeForm, MODES, codeAllowed } from './attendance.js';
 import { dashboard } from './dashboard.js';
 import { wantExport, exportBar, exportResponse } from './export.js';
 import { tzOf, localNow, localStamp } from './tz.js';
@@ -354,7 +354,7 @@ export async function courseDetail(ctx, courseId) {
             rows: students.map((x) => [x.matric || '', x.name, ...order.map((m) => (came.has(`${m.id}:${x.id}`) ? 'P' : 'A'))]) },
         ] });
     }
-    parts.push(html`${rights.teach ? html`<h2 id="take">Take attendance</h2>${takeForm(account, c)}` : ''}
+    parts.push(html`${rights.teach ? html`<h2 id="take">Take attendance</h2>${takeForm(account, c, students.length)}` : ''}
     <h2>Attendance (${total} class${total === 1 ? '' : 'es'})</h2>
     ${students.length ? exportBar(url, 'Download class list') : ''}
     ${canEnrol ? html`<details class="addev"><summary class="btn quiet">Add or remove a student (late registration)</summary><form class="box" method="post">
@@ -363,7 +363,7 @@ export async function courseDetail(ctx, courseId) {
       <div class="row"><button name="action" value="enrol">Register for ${c.code}</button><button class="quiet" name="action" value="unenrol">Remove from ${c.code}</button></div></form></details>` : ''}
     ${students.length ? html`<table><tr><th>Matric</th><th>Name</th><th>Attended</th><th>Rate</th></tr>${students.map((s) => html`<tr><td>${s.matric || ''}</td><td>${s.name}</td><td>${s.attended} of ${total}</td><td class="${total && pct(s.attended) < 75 ? 'bad' : ''}">${pct(s.attended)}%</td></tr>`)}</table>
       <p class="muted">Red: below the 75% usually needed to sit the exam.</p>` : html`<p class="muted">No students registered.</p>`}
-    <h2>Classes</h2>${meetings.length ? html`<table><tr><th>Date</th><th>How</th><th>Code</th><th>Present</th><th></th></tr>${meetings.map((m) => html`<tr><td>${localStamp(m.opens_at, tzOf(account))}</td><td>${MODES[m.mode] || 'Typed code'}</td><td>${m.mode === 'manual' ? '–' : m.code}</td><td>${m.present} of ${students.length}</td>
+    <h2>Classes</h2>${meetings.length ? html`<table><tr><th>Date</th><th>How</th><th>Code</th><th>Present</th><th></th></tr>${meetings.map((m) => html`<tr><td>${localStamp(m.opens_at, tzOf(account))}</td><td>${MODES[m.mode] || 'Typed code'}</td><td>${m.mode === 'manual' || !m.code_ok ? '–' : m.code}</td><td>${m.present} of ${students.length}</td>
       <td><a class="btn quiet small" href="/a/${account.slug}/meetings/${m.id}">Register</a></td></tr>`)}</table>` : html`<p class="muted">None yet.</p>`}`);
   }
   return view(ctx, c.code, '/courses', html`<p class="crumbs"><a href="/a/${account.slug}/courses">Courses</a></p><h1>${c.code} · ${c.title}</h1>${parts}`);
@@ -375,7 +375,7 @@ export async function openCheckin(ctx, courseId) {
   const c = await env.DB.prepare('SELECT * FROM courses WHERE id = ? AND account_id = ?').bind(courseId, account.id).first();
   if (!c) throw new HttpError(404, 'Course not found.');
   need((await courseRights(ctx, c)).teach, 'Only the course’s lecturers can open check-in.');
-  return openQr(ctx, c);
+  return openQr(ctx, c, 15, await codeAllowed(env, c));
 }
 
 // ---------------------------------------------------------------- timetable

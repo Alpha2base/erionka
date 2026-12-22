@@ -4,8 +4,10 @@ import { html, raw, form, redirect, nowIso, slugify, shortCode, randomId, fmtTim
 import { tzOf, localNow, COUNTRIES, countryByCode, tzForCountry } from './tz.js';
 import { page } from './layout.js';
 import { ROLE_LABELS } from './roles.js';
-import { googleConfigured, isOwner } from './auth.js';
+import { googleConfigured, isOwner, deviceOf, newDevice, deviceCookie } from './auth.js';
 import { audit, slotsFor, currentSemester } from './data.js';
+import { scanLater } from './qr.js';
+import { phoneState, verifySigned, nonceState, nonceStmt, passkeyForPage, passkeyScripts, deviceLabel } from './passkey.js';
 import { icon } from './dashboard.js';
 import { HANDBOOK, GUIDE } from './guide.js';
 import { profileForm } from './settings.js';
@@ -123,6 +125,7 @@ export async function me(ctx) {
   return page({ title: 'My page', person, flash: flash(url), body: html`<h1>${person.name}</h1><p class="muted">${person.email}</p>
     ${isOwner(env, person) ? html`<p><a class="btn" href="/owner">Owner console</a></p>` : ''}
     ${results.length ? profileForm(person, results.some((r) => r.role !== 'student')) : ''}
+    ${results.some((r) => r.role === 'student') ? html`<p><a class="btn quiet" href="/me/passkey">Your check-in phone</a></p>` : ''}
     <h2>My accounts</h2>${accounts.size ? html`<table><tr><th>Account</th><th>My roles</th></tr>${[...accounts.values()].map((a) => html`<tr><td><a href="/a/${a.slug}">${a.name}</a>${a.institution ? html` <span class="muted">· ${a.institution}</span>` : ''}</td><td>${a.roles.join(', ')}</td></tr>`)}</table>`
       : html`<p class="muted">You are not in any account yet.</p>`}
     ${pending.length ? html`<p class="muted">Waiting for approval: ${pending.map((p) => `${p.name} (${p.role})`).join(', ')}</p>` : ''}
@@ -213,21 +216,39 @@ export async function join(ctx) {
 // ---------------------------------------------------------------- check-in
 
 // Records one check-in. `at` is when the student pressed the button (it may be earlier if the phone was offline).
-export async function recordCheckin(env, person, code, atIso, now = new Date()) {
+// `signed` is what verifySigned returned, or null; `device` is the phone's cookie.
+export async function recordCheckin(env, person, code, atIso, now = new Date(), { signedBy = null, device = null } = {}) {
   const c = String(code || '').toUpperCase().replace(/\s/g, '');
   if (!/^[A-Z0-9]{6}$/.test(c)) return { ok: false, error: 'Enter the 6-character code shown in class.' };
   const at = atIso && !Number.isNaN(Date.parse(atIso)) ? new Date(atIso) : now;
   if (at > new Date(now.getTime() + 2 * 60e3)) return { ok: false, error: 'Your phone clock is ahead. Check the time and try again.' };
   // Offline check-ins are accepted if they were made while the code was open and arrive within 24 hours.
-  const m = await env.DB.prepare('SELECT m.*, c.code AS course_code FROM meetings m JOIN courses c ON c.id = m.course_id WHERE m.code = ? AND m.opens_at <= ? AND m.closes_at > ? ORDER BY m.opens_at DESC LIMIT 1')
+  const m = await env.DB.prepare('SELECT m.*, c.code AS course_code, a.passkey_mode FROM meetings m JOIN courses c ON c.id = m.course_id JOIN accounts a ON a.id = m.account_id WHERE m.code = ? AND m.opens_at <= ? AND m.closes_at > ? ORDER BY m.opens_at DESC LIMIT 1')
     .bind(c, at.toISOString(), at.toISOString()).first();
   if (!m) return { ok: false, error: 'That code is not open. Check it, or ask your lecturer.' };
+  if (!m.code_ok) return { ok: false, error: 'Typed codes are off for this class. Scan the QR code on the screen, or see your lecturer.' };
   if (now - new Date(m.closes_at) > 864e5) return { ok: false, error: 'This check-in arrived more than a day late.' };
   const reg = await env.DB.prepare('SELECT 1 FROM registrations WHERE course_id = ? AND person_id = ? AND account_id = ?').bind(m.course_id, person.id, m.account_id).first();
   if (!reg) return { ok: false, error: `You are not registered for ${m.course_code}.` };
+  if (device && (await env.DB.prepare("SELECT 1 WHERE EXISTS (SELECT 1 FROM devices WHERE id = ? AND person_id <> ? AND status = 'active') OR EXISTS (SELECT 1 FROM checkins WHERE meeting_id = ? AND device = ? AND person_id <> ?)").bind(device.hash, person.id, m.id, device.hash, person.id).first())) {
+    return { ok: false, error: 'This phone is already used by another student. Each student checks in on their own phone. See your lecturer.' };
+  }
+  let signed = null;
+  if (signedBy) {
+    signed = await signedBy(m.account_id);
+    if (signed.error) return { ok: false, error: signed.error };
+    const used = await nonceState(env, signed.nonce, person.id, m.id);
+    if (used === 'done') return { ok: true, course: m.course_code, already: true };
+    if (used === 'used') return { ok: false, error: 'This check-in was already used.' };
+  } else if (m.passkey_mode === 'required') {
+    return { ok: false, error: 'This department needs a phone unlock to check in. Secure your phone on My page, or ask your lecturer to mark you by hand.' };
+  }
   const offline = now - at > 60e3 ? 1 : 0;
-  const r = await env.DB.prepare("INSERT OR IGNORE INTO checkins (meeting_id, person_id, account_id, at, received_at, offline, method) VALUES (?, ?, ?, ?, ?, ?, 'code')")
-    .bind(m.id, person.id, m.account_id, at.toISOString(), now.toISOString(), offline).run();
+  const [r] = await env.DB.batch([
+    env.DB.prepare("INSERT OR IGNORE INTO checkins (meeting_id, person_id, account_id, at, received_at, offline, method, device, passkey_id) VALUES (?, ?, ?, ?, ?, ?, 'code', ?, ?)")
+      .bind(m.id, person.id, m.account_id, at.toISOString(), now.toISOString(), offline, device?.hash ?? null, signed?.passkey.id ?? null),
+    ...(signed ? [nonceStmt(env, signed.nonce, person.id, m.id, now.toISOString())] : []),
+  ]);
   return { ok: true, course: m.course_code, already: r.meta.changes === 0 };
 }
 
@@ -236,19 +257,46 @@ export async function checkin(ctx) {
   if (!person) return redirect('/login?next=/checkin');
   if (request.method === 'POST') {
     const f = await form(request);
-    const r = await recordCheckin(env, person, f.code, f.at);
+    const r = await recordCheckin(env, person, f.code, f.at, new Date(), { device: await deviceOf(request) });
     return redirect('/checkin?msg=' + encodeURIComponent(r.ok ? `${r.already ? 'Already checked in' : 'Checked in'} to ${r.course}.` : `Error: ${r.error}`));
   }
-  return page({ title: 'Check in', person, flash: flash(url), body: html`<h1>Check in to a class</h1>
-    <form class="box" method="post" id="checkin-form"><label>Code shown in class<input name="code" required maxlength="6" autocapitalize="characters" autocomplete="off" style="font-size:24px;letter-spacing:4px"></label>
-    <input type="hidden" name="at"><button>Check in</button></form>
-    <p class="muted" id="queue-note">No data? Press Check in anyway: your phone keeps it and sends it when you are back online today.</p>` });
+  const { passkey } = await phoneState(env, person.id);
+  return page({ title: 'Check in', person, flash: flash(url), scripts: passkeyScripts, body: html`<h1>Check in to a class</h1>
+    <p>Scan the moving code on the lecture screen with your phone camera. If your lecturer allows typed codes, type the code here.</p>
+    <div id="pk" data-pk="${passkeyForPage(passkey)}" hidden></div>${codeForm}
+    ${passkey ? '' : html`<p class="muted"><a href="/me/passkey">Secure this phone</a> so nobody else can check in as you.</p>`}` });
 }
 
+const codeForm = html`<form class="box" method="post" action="/checkin" id="checkin-form"><label>Code shown in class<input name="code" required maxlength="6" autocapitalize="characters" autocomplete="off" style="font-size:24px;letter-spacing:4px"></label>
+    <input type="hidden" name="at"><button>Check in</button> <button type="button" class="quiet" id="no-unlock" hidden>Check in without unlocking</button></form>
+    <p class="muted" id="queue-note" role="status">No data? Press Check in anyway: your phone keeps it and sends it when you are back online today.</p>`;
+
+// Shown by the service worker when there is no connection. It names nobody, so it is safe to keep on any phone.
+export function checkinOffline() {
+  return page({ title: 'Check in', person: null, scripts: passkeyScripts, body: html`<h1>No connection</h1>
+    <div id="offline-qr" hidden><p>Your phone read the code. Unlock it to save this check-in; it is sent when you are back online today.</p>
+      <p><button class="big" id="offline-unlock">Unlock and save check-in</button></p><p class="muted" id="pk-note" role="status"></p></div>
+    <p><a class="btn quiet" href="" id="retry">Try again</a></p>
+    <h2>Type a code</h2><p class="muted">Only if your lecturer shows a code to type.</p>${codeForm}` });
+}
+
+// POST /api/checkin: { person?, kind, value, at, nonce?, response? }, or the older { code, at }.
 export async function checkinApi(ctx) {
   const { env, person, request } = ctx;
   if (!person) return json({ ok: false, error: 'Sign in again, then your saved check-ins will be sent.' }, 401);
   let body;
   try { body = await request.json(); } catch { throw new HttpError(400, 'Bad request'); }
-  return json(await recordCheckin(env, person, body.code, body.at));
+  if (!body || typeof body !== 'object') throw new HttpError(400, 'Bad request');
+  // Saved by another person on this phone: keep it there until they sign in.
+  if (body.person && body.person !== person.id) return json({ ok: false, error: 'This check-in belongs to someone else who used this phone. They need to sign in to send it.' }, 401);
+  let device = await deviceOf(request);
+  const fresh = !device;
+  if (fresh) device = await newDevice();
+  device.label = deviceLabel(request.headers.get('user-agent'));
+  let r;
+  if (body.kind === 'qr') r = await scanLater(ctx, body, device);
+  else r = await recordCheckin(env, person, body.value ?? body.code, body.at, new Date(), { device, signedBy: body.response ? (accountId) => verifySigned(ctx, { ...body, kind: 'code' }, accountId) : null });
+  const res = json(r);
+  if (fresh && r.ok) res.headers.append('set-cookie', deviceCookie(request, device.raw));
+  return res;
 }

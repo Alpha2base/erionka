@@ -19,6 +19,7 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
+      - run: npm ci --omit=dev
       - run: npm test
   deploy:
     needs: test
@@ -38,6 +39,9 @@ jobs:
             echo "::warning::Not deployed: add the CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID repository secrets (docs/SETUP.md)."
             echo "SKIP=1" >> "$GITHUB_ENV"
           fi
+      - name: Install the libraries
+        if: env.SKIP != '1'
+        run: npm ci
       - name: Create the database if needed, apply migrations, deploy
         if: env.SKIP != '1'
         env:

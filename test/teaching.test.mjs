@@ -258,7 +258,7 @@ test('attendance: typed-code class, register by hand, and corrections on the reg
   const rows = (await env.DB.prepare('SELECT person_id, method, marked_by FROM checkins WHERE meeting_id = ? ORDER BY person_id').bind(hid).all()).results;
   assert.deepEqual(rows.map((x) => `${x.person_id}:${x.method}:${x.marked_by}`), ['demo-student-2:manual:demo-lecturer', 'demo-student-3:manual:demo-lecturer']);
   // Unticking removes; "everyone present" fills the register.
-  s = await req(`${S}/meetings/${hid}`, { method: 'POST', as: 'lecturer', form: { present: ['demo-student-2'] } });
+  s = await req(`${S}/meetings/${hid}`, { method: 'POST', as: 'lecturer', form: { present: ['demo-student-2'], was: ['demo-student-2', 'demo-student-3'] } });
   assert.match(msg(s), /0 marked present, 1 marked absent/);
   await req(`${S}/meetings/${hid}`, { method: 'POST', as: 'lecturer', form: { action: 'all' } });
   assert.equal((await env.DB.prepare('SELECT COUNT(*) AS n FROM checkins WHERE meeting_id = ?').bind(hid).first()).n, 40);

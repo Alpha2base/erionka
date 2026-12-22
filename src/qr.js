@@ -10,6 +10,9 @@
 // cookie; the database keeps only its hash). Later scans from that phone sign the student in
 // automatically. A different phone is held as "pending" until the lecturer approves it ("see the
 // lecturer"). One phone cannot check in two students for the same class.
+//
+// Passkeys (passkey.js): a student who secured their phone unlocks it and the check-in is signed. Scanned with
+// no connection, the signed check-in waits on the phone and arrives later at /api/checkin (scanLater).
 
 import { html, raw, nowIso, randomId, shortCode, form, json, redirect, HttpError, parseLevel, levelInput } from './util.js';
 import { page } from './layout.js';
@@ -20,10 +23,12 @@ import {
 } from './auth.js';
 import { studentCount, audit } from './data.js';
 import { PERSONAS } from './demo.js';
+import { phoneState, verifySigned, nonceState, nonceStmt, activateDevice, passkeyForPage, passkeyScripts, deviceLabel } from './passkey.js';
 
 export const WINDOW_MS = 10_000;
 const PENDING = 'erionka_pending';
 const PENDING_MS = 10 * 60e3;
+const OFFLINE_MS = 60e3;
 
 export const windowOf = (ms) => Math.floor(ms / WINDOW_MS);
 export const qrSig = async (secret, mid, w) => (await hmacHex(secret, `${mid}.${w}`)).slice(0, 16);
@@ -35,7 +40,7 @@ export async function checkToken(env, token, now = Date.now()) {
   const mid = Number(t[1]), w = Number(t[2]);
   const cur = windowOf(now);
   if (w < cur - 2 || w > cur + 1) return { error: 'This code has expired. Scan the code on the screen again.' };
-  const m = await env.DB.prepare("SELECT m.*, c.code AS course_code, c.title AS course_title, a.slug, a.name AS account_name, a.student_cap FROM meetings m JOIN courses c ON c.id = m.course_id JOIN accounts a ON a.id = m.account_id WHERE m.id = ? AND m.mode = 'qr'").bind(mid).first();
+  const m = await env.DB.prepare("SELECT m.*, c.code AS course_code, c.title AS course_title, a.slug, a.name AS account_name, a.student_cap, a.passkey_mode FROM meetings m JOIN courses c ON c.id = m.course_id JOIN accounts a ON a.id = m.account_id WHERE m.id = ? AND m.mode = 'qr'").bind(mid).first();
   if (!m || !m.secret) return { error: 'This check-in was not found.' };
   if ((await qrSig(m.secret, mid, w)) !== t[3]) return { error: 'This code is not valid. Scan the code on the screen again.' };
   const iso = new Date(now).toISOString();
@@ -50,7 +55,8 @@ const pendingCookie = (request, value, maxAge = PENDING_MS / 1000) =>
 
 // Decides whether this phone may check this student in, then records it. Returns
 // { ok, already, course } or { ok:false, reason: 'new_phone'|'shared_phone'|'not_student'|'closed', error }.
-export async function checkinWithDevice(env, person, meeting, device, atIso, now = new Date()) {
+// `signed` is what verifySigned returned: a valid phone unlock stands in for the lecturer approving a new phone.
+export async function checkinWithDevice(env, person, meeting, device, atIso, now = new Date(), signed = null) {
   const at = atIso || now.toISOString();
   if (at < meeting.opens_at || at >= meeting.closes_at) return { ok: false, reason: 'closed', error: `Check-in for ${meeting.course_code} is closed.` };
   const student = await env.DB.prepare("SELECT 1 FROM roles WHERE account_id = ? AND person_id = ? AND role = 'student'").bind(meeting.account_id, person.id).first();
@@ -64,10 +70,16 @@ export async function checkinWithDevice(env, person, meeting, device, atIso, now
   if (other.results.length || sameRoom.results.length) {
     return { ok: false, reason: 'shared_phone', error: 'This phone is already used by another student. Each student checks in on their own phone. See your lecturer.' };
   }
-  const rows = mine.results;
+  if (signed) {
+    const used = await nonceState(env, signed.nonce, person.id, meeting.id);
+    if (used === 'done') return { ok: true, already: true, course: meeting.course_code };
+    if (used === 'used') return { ok: false, reason: 'replay', error: 'This check-in was already used. Scan the code on the screen again.' };
+    await env.DB.batch(activateDevice(env, person.id, device, device.label, nowIso()));
+  }
+  const rows = signed ? [] : mine.results;
   const thisOne = rows.find((r) => r.id === device.hash);
   const hasActive = rows.some((r) => r.status === 'active');
-  if (!hasActive) {
+  if (signed) { /* remembered above */ } else if (!hasActive) {
     // First phone (or the old one was removed): remember it.
     await env.DB.prepare("INSERT INTO devices (id, person_id, status, label, created_at) VALUES (?, ?, 'active', ?, ?) ON CONFLICT (id, person_id) DO UPDATE SET status = 'active'")
       .bind(device.hash, person.id, device.label || null, nowIso()).run();
@@ -84,9 +96,29 @@ export async function checkinWithDevice(env, person, meeting, device, atIso, now
   // course's lecturers see them on their dashboard and confirm, keep pending, or remove them.
   const joined = await env.DB.prepare("INSERT OR IGNORE INTO registrations (course_id, person_id, account_id, review, joined_at) VALUES (?, ?, ?, 'new', ?)").bind(meeting.course_id, person.id, meeting.account_id, now.toISOString()).run();
   if (joined.meta.changes) await tellTeachers(env, meeting, `${person.name} joined ${meeting.course_code} by scanning in class. Confirm them as a student, keep them pending, or remove them.`, 'joiner');
-  const r = await env.DB.prepare("INSERT OR IGNORE INTO checkins (meeting_id, person_id, account_id, at, received_at, offline, device, method) VALUES (?, ?, ?, ?, ?, 0, ?, 'scan')")
-    .bind(meeting.id, person.id, meeting.account_id, at, now.toISOString(), device.hash).run();
+  const results = await env.DB.batch([
+    env.DB.prepare("INSERT OR IGNORE INTO checkins (meeting_id, person_id, account_id, at, received_at, offline, device, method, passkey_id) VALUES (?, ?, ?, ?, ?, ?, ?, 'scan', ?)")
+      .bind(meeting.id, person.id, meeting.account_id, at, now.toISOString(), now - new Date(at) > OFFLINE_MS && signed?.later ? 1 : 0, device.hash, signed?.passkey.id ?? null),
+    ...(signed ? [nonceStmt(env, signed.nonce, person.id, meeting.id, now.toISOString())] : []),
+  ]);
+  const r = results[0];
   return { ok: true, already: r.meta.changes === 0, course: meeting.course_code };
+}
+
+// A QR code scanned with no connection, signed on the phone and sent later. The code must have been on the screen
+// at the time the phone says it was scanned, and it must arrive within a day of the class.
+export async function scanLater(ctx, item, device, now = new Date()) {
+  const { env, person } = ctx;
+  const at = new Date(item.at);
+  if (Number.isNaN(at.getTime())) return { ok: false, error: 'This check-in is not complete. Scan the code again.' };
+  if (at > new Date(now.getTime() + 2 * 60e3)) return { ok: false, error: 'Your phone clock is ahead. Check the time and try again.' };
+  const t = await checkToken(env, item.value, at.getTime());
+  if (t.error) return { ok: false, error: t.error };
+  if (now - new Date(t.meeting.closes_at) > 864e5) return { ok: false, error: 'This check-in arrived more than a day late.' };
+  const v = await verifySigned(ctx, { ...item, person: person.id }, t.meeting.account_id);
+  if (v.error) return { ok: false, error: v.error };
+  const r = await checkinWithDevice(env, person, t.meeting, device, at.toISOString(), now, { ...v, later: true });
+  return r.reason === 'not_student' ? { ok: false, error: `Join ${t.meeting.account_name} first: scan once in class with a connection.` } : r;
 }
 
 // Tells a course's module leader and lecturers (in their inbox).
@@ -99,15 +131,15 @@ export async function tellTeachers(env, meeting, body, kind) {
 
 // ---------------------------------------------------------------- lecturer side
 
-export async function openQr(ctx, course, minutes = 15) {
+export async function openQr(ctx, course, minutes = 15, codeOk = false) {
   const { env, account, person } = ctx;
   const now = new Date();
   const closes = new Date(now.getTime() + minutes * 60e3);
-  // A short code is still kept, for a student whose camera will not scan.
+  // A short code is always made, but it works only when the lecturer allows typed codes (code_ok).
   let code = shortCode();
   for (let i = 0; i < 5 && (await env.DB.prepare('SELECT 1 FROM meetings WHERE code = ? AND closes_at > ?').bind(code, now.toISOString()).first()); i++) code = shortCode();
-  const r = await env.DB.prepare("INSERT INTO meetings (account_id, course_id, code, opens_at, closes_at, created_by, created_at, mode, secret) VALUES (?, ?, ?, ?, ?, ?, ?, 'qr', ?)")
-    .bind(account.id, course.id, code, now.toISOString(), closes.toISOString(), person.id, now.toISOString(), randomId(32)).run();
+  const r = await env.DB.prepare("INSERT INTO meetings (account_id, course_id, code, opens_at, closes_at, created_by, created_at, mode, secret, code_ok) VALUES (?, ?, ?, ?, ?, ?, ?, 'qr', ?, ?)")
+    .bind(account.id, course.id, code, now.toISOString(), closes.toISOString(), person.id, now.toISOString(), randomId(32), codeOk ? 1 : 0).run();
   return redirect(`/a/${account.slug}/meetings/${r.meta.last_row_id}/live`, 303);
 }
 
@@ -129,7 +161,7 @@ export async function livePage(ctx, mid) {
 <body class="live">
 <div class="stars" aria-hidden="true"></div>
 <main id="stage" data-mid="${m.id}" data-secret="${m.secret}" data-origin="${origin}" data-now="${Date.now()}" data-opens="${m.opens_at}" data-closes="${m.closes_at}"
-  data-status="/a/${account.slug}/meetings/${m.id}/status" data-devices="/a/${account.slug}/devices" data-close="/a/${account.slug}/meetings/${m.id}/close" data-code="${m.code}">
+  data-status="/a/${account.slug}/meetings/${m.id}/status" data-devices="/a/${account.slug}/devices" data-close="/a/${account.slug}/meetings/${m.id}/close" data-code="${m.code_ok ? m.code : ''}">
   <header class="top"><div><span class="pill">Live check-in</span><h1>${m.course_code}</h1><p>${m.course_title}</p></div>
     <div class="count"><span id="present">0</span><small>present</small></div></header>
   <section class="orb-wrap">
@@ -148,8 +180,8 @@ export async function livePage(ctx, mid) {
   <aside class="side">
     <h2>Just arrived</h2><ul id="recent" class="recent"></ul>
     <h2>Phones to approve</h2><ul id="pending" class="pending"><li class="muted">None</li></ul>
-    <p class="fallback">No camera? Go to <strong>${new URL(origin).host}/checkin</strong> and type <strong class="mono">${m.code}</strong></p>
-    <p class="actions"><button id="closeNow" class="ghost">Close check-in</button> <a class="ghost" href="/a/${account.slug}/courses/${m.course_id}">Attendance</a></p>
+    ${m.code_ok ? html`<p class="fallback">No camera? Go to <strong>${new URL(origin).host}/checkin</strong> and type <strong class="mono">${m.code}</strong></p>` : ''}
+    <p class="actions"><button id="closeNow" class="ghost">Close check-in</button> <a class="ghost" href="/a/${account.slug}/courses/${m.course_id}">Attendance</a> <a class="ghost" href="/a/${account.slug}/meetings/${m.id}">Mark by hand</a></p>
   </aside>
 </main>
 <script src="/vendor/qrcode.js"></script><script src="/live.js"></script>
@@ -212,7 +244,7 @@ export async function scan(ctx, token) {
   const { env, request } = ctx;
   const t = await checkToken(env, token);
   if (t.error) return result(ctx, { ok: false, title: 'Scan again', error: t.error });
-  const pending = await signValue(env, { mid: t.meeting.id, at: new Date().toISOString() }, PENDING_MS);
+  const pending = await signValue(env, { mid: t.meeting.id, at: new Date().toISOString(), token }, PENDING_MS);
   return redirect('/q/done', 303, { 'set-cookie': pendingCookie(request, pending) });
 }
 
@@ -221,7 +253,7 @@ export async function done(ctx) {
   const { env, request } = ctx;
   const p = await readValue(env, getCookie(request, PENDING));
   if (!p) return result(ctx, { ok: false, title: 'Scan again', error: 'Scan the code on the screen to check in.' });
-  const m = await env.DB.prepare("SELECT m.*, c.code AS course_code, c.title AS course_title, a.slug, a.name AS account_name, a.student_cap, a.timezone FROM meetings m JOIN courses c ON c.id = m.course_id JOIN accounts a ON a.id = m.account_id WHERE m.id = ?").bind(p.mid).first();
+  const m = await env.DB.prepare("SELECT m.*, c.code AS course_code, c.title AS course_title, a.slug, a.name AS account_name, a.student_cap, a.timezone, a.passkey_mode FROM meetings m JOIN courses c ON c.id = m.course_id JOIN accounts a ON a.id = m.account_id WHERE m.id = ?").bind(p.mid).first();
   if (!m) return result(ctx, { ok: false, title: 'Scan again', error: 'This check-in was not found.' });
 
   const cookies = [];
@@ -229,11 +261,11 @@ export async function done(ctx) {
   const person = ctx.person;
   if (!person) return signInPage(ctx, m);
 
+  const f = request.method === 'POST' ? await form(request) : {};
   // First time in this department: matric number and level.
   let student = await env.DB.prepare("SELECT 1 FROM roles WHERE account_id = ? AND person_id = ? AND role = 'student'").bind(m.account_id, person.id).first();
   if (!student) {
     if (request.method !== 'POST') return registerPage(ctx, person, m);
-    const f = await form(request);
     const matric = String(f.matric || '').toUpperCase().trim().slice(0, 30);
     const level = parseLevel(f.level);
     if (!matric || !level) return registerPage(ctx, person, m, 'Enter your matric number and type your level in hundreds (100 to 1000).');
@@ -251,14 +283,69 @@ export async function done(ctx) {
     await audit(env, m.account_id, person.id, 'student registered by QR', matric);
   }
 
+  // A secured phone is unlocked before the check-in counts.
+  if (m.passkey_mode !== 'off') {
+    const had = await env.DB.prepare('SELECT passkey_id, received_at FROM checkins WHERE meeting_id = ? AND person_id = ?').bind(m.id, person.id).first();
+    if (had) return success(ctx, m, person, !had.passkey_id || Date.now() - Date.parse(had.received_at) > 2 * 60e3, [pendingCookie(request, '', 0)], had.passkey_id);
+    const st = await phoneState(env, person.id);
+    const required = m.passkey_mode === 'required';
+    if (st.waiting && required) return result(ctx, { ok: false, title: 'Phone change waiting', error: 'Your new phone is not ready yet. Ask your lecturer to mark you by hand.' }, cookies);
+    if (st.passkey && !st.waiting && (required || f.skip !== '1')) return unlockPage(ctx, m, p, st.passkey, required);
+    if (!st.passkey && required) return secureFirstPage(ctx, m);
+  }
+
   let device = await deviceOf(request);
   if (!device) { device = await newDevice(); cookies.push(deviceCookie(request, device.raw)); }
-  device.label = (request.headers.get('user-agent') || '').slice(0, 120);
+  device.label = deviceLabel(request.headers.get('user-agent'));
   const r = await checkinWithDevice(env, person, m, device, p.at);
   if (r.ok) cookies.push(pendingCookie(request, '', 0));
-  return result(ctx, r.ok
-    ? { ok: true, title: r.already ? 'Already checked in' : 'You are checked in', tz: tzOf(m), course: m.course_code, courseTitle: m.course_title, name: person.name }
-    : { ok: false, title: r.reason === 'new_phone' ? 'See your lecturer' : r.reason === 'shared_phone' ? 'Use your own phone' : 'Not checked in', error: r.error, phone: r.reason === 'new_phone' }, cookies);
+  if (r.ok) return success(ctx, m, person, r.already, cookies, false);
+  return result(ctx, { ok: false, title: r.reason === 'new_phone' ? 'See your lecturer' : r.reason === 'shared_phone' ? 'Use your own phone' : 'Not checked in', error: r.error, phone: r.reason === 'new_phone' }, cookies);
+}
+
+// The green tick. Students who have not secured a phone are invited to.
+async function success(ctx, m, person, already, cookies, verified) {
+  const offer = m.passkey_mode !== 'off' && !verified && !(await phoneState(ctx.env, person.id)).passkey;
+  return result(ctx, { ok: true, title: already ? 'Already checked in' : 'You are checked in', tz: tzOf(m), course: m.course_code, courseTitle: m.course_title, name: person.name, offer, verified }, cookies);
+}
+
+function unlockPage(ctx, m, p, pk, required) {
+  return page({ title: 'Unlock to check in', person: ctx.person, scripts: passkeyScripts, body: html`<section class="qr-card">
+    <p class="pill">${m.course_code}</p><h1>Unlock to check in</h1><p class="muted">Use your fingerprint, face or PIN, as you unlock your phone.</p>
+    <div id="pk" data-pk="${passkeyForPage(pk)}" hidden></div>
+    <button class="big" id="qr-unlock" data-token="${p.token}" data-at="${p.at}">Unlock and check in</button>
+    <p class="muted" id="pk-note" role="status"></p>
+    ${required ? html`<p class="muted small">Not working? Ask your lecturer to mark you by hand.</p>` : html`<form method="post" action="/q/done"><input type="hidden" name="skip" value="1"><button class="quiet">Check in without unlocking</button></form>`}</section>` });
+}
+
+function secureFirstPage(ctx, m) {
+  return page({ title: 'Secure your phone', person: ctx.person, body: html`<section class="qr-card">
+    <p class="pill">${m.course_code}</p><h1>Secure your phone first</h1><p>${m.account_name} asks students to unlock their phone to check in. It takes a few seconds and you do it once.</p>
+    <p><a class="btn big" href="/me/passkey?next=${encodeURIComponent('/q/done')}">Secure this phone</a></p>
+    <p class="muted small">If your phone cannot do this, ask your lecturer to mark you by hand.</p></section>` });
+}
+
+// POST /q/verify: the signed check-in for the QR code just scanned. The scan time is the server's (pending cookie).
+export async function verifyScan(ctx) {
+  const { env, request, person } = ctx;
+  const p = await readValue(env, getCookie(request, PENDING));
+  if (!p) return json({ ok: false, error: 'Scan the code on the screen again.' }, 400);
+  if (!person) return json({ ok: false, error: 'Sign in again.' }, 401);
+  let body;
+  try { body = await request.json(); } catch { return json({ ok: false, error: 'Bad request' }, 400); }
+  if (body?.kind !== 'qr' || body.value !== p.token || body.at !== p.at) return json({ ok: false, error: 'Scan the code on the screen again.' }, 400);
+  const m = await env.DB.prepare('SELECT m.*, c.code AS course_code, a.slug FROM meetings m JOIN courses c ON c.id = m.course_id JOIN accounts a ON a.id = m.account_id WHERE m.id = ?').bind(p.mid).first();
+  if (!m) return json({ ok: false, error: 'This check-in was not found.' }, 404);
+  const v = await verifySigned(ctx, body, m.account_id);
+  if (v.error) return json({ ok: false, error: v.error });
+  let device = await deviceOf(request);
+  const fresh = !device;
+  if (fresh) device = await newDevice();
+  device.label = deviceLabel(request.headers.get('user-agent'));
+  const r = await checkinWithDevice(env, person, m, device, p.at, new Date(), v);
+  const res = json(r.ok ? r : { ok: false, error: r.error || 'You are not a student of this department yet. Scan the code again.' });
+  if (fresh && r.ok) res.headers.append('set-cookie', deviceCookie(request, device.raw));
+  return res;
 }
 
 function signInPage(ctx, m) {
@@ -292,7 +379,8 @@ function result(ctx, r, cookies = []) {
         <div class="coin" aria-hidden="true"><div class="face front"><svg viewBox="0 0 52 52"><circle class="c" cx="26" cy="26" r="24"/><path class="t" d="M14 27l8 8 16-17"/></svg></div><div class="face back"></div></div>
         <div class="burst" aria-hidden="true">${raw(Array.from({ length: 14 }, (_, i) => `<i style="--a:${i * (360 / 14)}deg;--d:${(i % 4) * 40}ms"></i>`).join(''))}</div>
         <h1>${r.title}</h1><p class="big-course">${r.course}</p><p class="muted">${r.courseTitle}</p>
-        <p class="stamp">${r.name} &middot; ${localTime(new Date().toISOString(), r.tz || tzOf(null))} ${tzShort(r.tz || tzOf(null))}</p></section>`
+        <p class="stamp">${r.name} &middot; ${localTime(new Date().toISOString(), r.tz || tzOf(null))} ${tzShort(r.tz || tzOf(null))}${r.verified ? ' · phone unlocked' : ''}</p>
+        ${r.offer ? html`<p><a class="btn quiet" href="/me/passkey">Secure this phone</a></p><p class="muted small">So nobody else can check in as you.</p>` : ''}</section>`
     : html`<section class="qr-card warn"><div class="warn-icon" aria-hidden="true">${r.phone ? raw('&#128241;') : '!'}</div><h1>${r.title}</h1><p>${r.error}</p>
         ${r.phone ? html`<p class="muted">Show this screen to your lecturer. Once they approve the phone, scan the code again.</p>` : ''}</section>`;
   const res = page({ title: r.title, person: ctx.person, body });

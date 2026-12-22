@@ -9,7 +9,11 @@
     "dev": "wrangler d1 migrations apply DB --local && wrangler dev",
     "deploy": "wrangler d1 migrations apply DB --remote && wrangler deploy"
   },
+  "dependencies": {
+    "@simplewebauthn/server": "14.2.1"
+  },
   "devDependencies": {
+    "@simplewebauthn/browser": "14.2.0",
     "wrangler": "^4.0.0"
   }
 }
