@@ -8,6 +8,7 @@ import { KINDS } from './teaching.js';
 import { wantExport, exportBar, exportResponse } from './export.js';
 import { tzOf, tzShort, localStamp, localDate, localTime } from './tz.js';
 import { cgpaOf } from './transcript.js';
+import { insightData, insightPage, insightHead, insightScripts } from './insights.js';
 
 const r1 = (n) => (n === null || n === undefined || Number.isNaN(n) ? null : Math.round(n * 10) / 10);
 
@@ -128,13 +129,15 @@ export async function reports(ctx) {
   if (access.staff) {
     const res = await staffAnalytics(ctx, sem, parts);
     if (res) return res;
+    // The dashboard needs room, and its own script.
+    if (!url.searchParams.get('tab')) return page({ wide: true, title: 'Reports', person, account, access, active: '/reports', body: html`<h1>${access.oversight ? 'Reports' : 'Reports on my courses'}</h1>${parts}`, head: insightHead, scripts: insightScripts, flash: url.searchParams.get('msg') || '' });
   }
   return view(ctx, 'Reports', '/reports', html`<h1>Reports</h1>${parts}`);
 }
 
 // ---------------------------------------------------------------- staff analytics
 
-const TABS = [['', 'Overview'], ['students', 'Students'], ['attendance', 'Attendance'], ['assessments', 'Assessments']];
+const TABS = [['', 'Dashboard'], ['students', 'Student list'], ['attendance', 'Attendance lists'], ['assessments', 'Assessment lists']];
 const avg = (xs) => { const v = xs.filter((x) => x !== null && x !== undefined); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
 
 // Attendance (x) against course total (y), one dot per student and course, with the 75% and 40% lines.
@@ -167,6 +170,7 @@ async function staffAnalytics(ctx, sem, parts) {
   const riskOnly = P.get('risk') === '1';
   const sort = ['name', 'matric', 'total', 'att'].includes(P.get('sort')) ? P.get('sort') : 'matric';
   const shown = courses.filter((c) => (!pick || c.id === pick) && (!lvl || c.level === lvl) && (!cat || c.category === cat));
+  const scope = all ? (account.kind === 'department' ? 'Department' : account.kind === 'faculty' ? 'Faculty' : 'University') : 'My courses';
   const shownIds = new Set(shown.map((c) => c.id));
   const link = (changes) => { const u = new URLSearchParams(P); u.delete('msg'); u.delete('format'); for (const [k, v] of Object.entries(changes)) { if (v === '' || v === null) u.delete(k); else u.set(k, v); } const s = u.toString(); return s ? `?${s}` : '?'; };
 
@@ -180,6 +184,7 @@ async function staffAnalytics(ctx, sem, parts) {
     const rs = studs.map((s) => s.att).filter((x) => x !== null);
     return { c, studs, ts: studs.map((s) => s.total), s: stats(studs.map((s) => s.total)), att: rs.length ? Math.round(avg(rs)) : null, risk };
   });
+  if (P.get('data') === '1') return Response.json(await insightData(ctx, { rows, sem, scope, limits: { pass: PASS, attendance: AT_RISK_ATTENDANCE } }), { headers: { 'cache-control': 'no-store' } });
   // One row per student across the courses shown.
   const people = new Map();
   for (const r of rows) for (const s of r.studs) {
@@ -201,7 +206,6 @@ async function staffAnalytics(ctx, sem, parts) {
   list2 = list2.sort(cmp);
   const fx = wantExport(url);
   let sheets = [];
-  const scope = all ? (account.kind === 'department' ? 'Department' : account.kind === 'faculty' ? 'Faculty' : 'University') : 'My courses';
   const levels = [...new Set(courses.map((c) => c.level))];
   const filterBar = html`<form class="filter-bar" method="get">${tab ? html`<input type="hidden" name="tab" value="${tab}">` : ''}
     <label>Course<select name="course" data-autosubmit><option value="">All ${all ? 'courses' : 'my courses'}</option>${courses.map((c) => html`<option value="${c.id}" ${c.id === pick ? 'selected' : ''}>${c.code} · ${c.title}</option>`)}</select></label>
@@ -303,7 +307,8 @@ async function staffAnalytics(ctx, sem, parts) {
     return exportResponse(fx, { filename: `${account.slug}-${tab || 'overview'}${pick ? `-${shown[0]?.code || ''}` : ''}`, title: `${heading}: ${TABS.find(([k]) => k === tab)[1]}`,
       subtitle: `${account.name}${sem ? ` · ${sem.session_label} ${sem.name}` : ''}${filt.length ? ` · filtered: ${filt.join(', ')}` : ''} · ${students.length} students, average ${overall.mean === null ? '-' : `${fmt(overall.mean)}%`}, pass rate ${overall.pass === null ? '-' : `${overall.pass}%`}`, sheets });
   }
-  parts.push(html`<h2>${heading}</h2>${tabs}${filterBar}${kpis}${exportBar(url, 'Export this tab')}${body}
+  const plain = html`${filterBar}${kpis}${exportBar(url, 'Export this tab')}${body}`;
+  parts.push(html`${tab ? html`<h2>${heading}</h2>` : ''}${tabs}${tab ? plain : insightPage(`?data=1${pick ? `&pick=${pick}` : ''}`, plain)}
     <p class="muted small">At risk: attendance below ${AT_RISK_ATTENDANCE}% or a course total below ${PASS}%. Totals are so far: out of the assessments marked to date, and include unreleased marks.</p>`);
   return null;
 }

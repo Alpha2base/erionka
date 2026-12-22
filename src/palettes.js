@@ -1,14 +1,14 @@
 // Colour palettes, kept apart from theme.js so the layout can import them without an import cycle.
 
-// name, light accent, light second accent, deep (3D button edge), dark-mode accent, dark-mode second accent, background glows.
+// name, light accent, light second accent, rail (menu panel; white text must stay readable), deep (3D button edge), dark-mode accent, dark-mode second accent, background glows.
 export const PALETTES = {
-  indigo: { name: 'Indigo', a: '#3b5bfd', b: '#7c3aed', deep: '#2a3fb8', da: '#7c8cff', db: '#c084fc', g1: '#7c9bff', g2: '#d9a8ff' },
-  ocean: { name: 'Ocean', a: '#0369a1', b: '#0e7490', deep: '#0c4a6e', da: '#38bdf8', db: '#22d3ee', g1: '#7dd3fc', g2: '#99f6e4' },
-  forest: { name: 'Forest', a: '#047857', b: '#4d7c0f', deep: '#064e3b', da: '#34d399', db: '#a3e635', g1: '#86efac', g2: '#d9f99d' },
-  sunset: { name: 'Sunset', a: '#c2410c', b: '#be185d', deep: '#7c2d12', da: '#fb923c', db: '#f472b6', g1: '#fdba74', g2: '#f9a8d4' },
-  royal: { name: 'Royal', a: '#6d28d9', b: '#a21caf', deep: '#4c1d95', da: '#a78bfa', db: '#e879f9', g1: '#c4b5fd', g2: '#f0abfc' },
-  crimson: { name: 'Crimson', a: '#be123c', b: '#b45309', deep: '#881337', da: '#fb7185', db: '#fbbf24', g1: '#fda4af', g2: '#fde68a' },
-  graphite: { name: 'Graphite', a: '#334155', b: '#0f766e', deep: '#0f172a', da: '#94a3b8', db: '#2dd4bf', g1: '#cbd5e1', g2: '#99f6e4' },
+  indigo: { name: 'Indigo', rail: '#1c2a78', a: '#3b5bfd', b: '#7c3aed', deep: '#2a3fb8', da: '#7c8cff', db: '#c084fc', g1: '#7c9bff', g2: '#d9a8ff' },
+  ocean: { name: 'Ocean', rail: '#0b3f5e', a: '#0369a1', b: '#0e7490', deep: '#0c4a6e', da: '#38bdf8', db: '#22d3ee', g1: '#7dd3fc', g2: '#99f6e4' },
+  forest: { name: 'Forest', rail: '#064236', a: '#047857', b: '#4d7c0f', deep: '#064e3b', da: '#34d399', db: '#a3e635', g1: '#86efac', g2: '#d9f99d' },
+  sunset: { name: 'Sunset', rail: '#6b2710', a: '#c2410c', b: '#be185d', deep: '#7c2d12', da: '#fb923c', db: '#f472b6', g1: '#fdba74', g2: '#f9a8d4' },
+  royal: { name: 'Royal', rail: '#431a86', a: '#6d28d9', b: '#a21caf', deep: '#4c1d95', da: '#a78bfa', db: '#e879f9', g1: '#c4b5fd', g2: '#f0abfc' },
+  crimson: { name: 'Crimson', rail: '#741030', a: '#be123c', b: '#b45309', deep: '#881337', da: '#fb7185', db: '#fbbf24', g1: '#fda4af', g2: '#fde68a' },
+  graphite: { name: 'Graphite', rail: '#141c30', a: '#334155', b: '#0f766e', deep: '#0f172a', da: '#94a3b8', db: '#2dd4bf', g1: '#cbd5e1', g2: '#99f6e4' },
 };
 export const DEFAULT_PALETTE = 'indigo';
 
@@ -41,7 +41,7 @@ export const PALETTE_CSS = [
   'html[data-mode=dark] body::before{opacity:.35}html[data-mode=dark] body::after{opacity:.3}html[data-mode=light] body::before{opacity:.55}html[data-mode=light] body::after{opacity:.4}',
   ...Object.entries(PALETTES).map(([k, p]) => {
     const sel = k === DEFAULT_PALETTE ? 'html' : `html[data-palette=${k}]`;
-    return (k === DEFAULT_PALETTE ? '' : `${sel}{${accentVars(p, false)};--deep:${p.deep};--g1:${p.g1};--g2:${p.g2}}@media (prefers-color-scheme:dark){${sel}{${accentVars(p, true)}}}`)
+    return (k === DEFAULT_PALETTE ? '' : `${sel}{${accentVars(p, false)};--deep:${p.deep};--rail:${p.rail};--g1:${p.g1};--g2:${p.g2}}@media (prefers-color-scheme:dark){${sel}{${accentVars(p, true)}}}`)
       + `${sel}[data-mode=light]{${accentVars(p, false)}}${sel}[data-mode=dark]{${accentVars(p, true)}}`;
   }),
 ].join('\n');
