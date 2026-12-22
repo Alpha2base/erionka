@@ -53,9 +53,10 @@ export async function backupApi(ctx) {
       return json({ tables: TABLES, site: await siteId(env), at: nowIso() });
     }
     if (!TABLES.includes(table)) throw new HttpError(400, 'Unknown table.');
-    const cols = (await columnsOf(env, table)).map((c) => c.name);
+    // QR secrets stay here: left out as a column, so a restore never blanks the one an open class is using.
+    const cols = (await columnsOf(env, table)).map((c) => c.name).filter((c) => table !== 'meetings' || c !== 'secret');
     const { results } = await env.DB.prepare(`SELECT rowid AS _at, ${cols.join(', ')} FROM ${table} WHERE rowid > ? ORDER BY rowid LIMIT ${PAGE}`).bind(Number(url.searchParams.get('after')) || 0).all();
-    const rows = results.filter((r) => table !== 'settings' || !PRIVATE_SETTINGS.includes(r.key)).map((r) => cols.map((c) => (table === 'meetings' && c === 'secret' ? null : r[c])));
+    const rows = results.filter((r) => table !== 'settings' || !PRIVATE_SETTINGS.includes(r.key)).map((r) => cols.map((c) => r[c]));
     return json({ columns: cols, rows, next: results.length === PAGE ? results.at(-1)._at : null });
   }
 
