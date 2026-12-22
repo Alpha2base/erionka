@@ -9,7 +9,7 @@ import { getAccountBySlug } from './data.js';
 import { landing, login, me, openAccount, join, checkin, checkinApi } from './home.js';
 import { themePage } from './theme.js';
 import { guidePage } from './guide.js';
-import { paletteFrom, DEFAULT_PALETTE } from './palettes.js';
+import { themeAttrs } from './palettes.js';
 import { overview, semesters, courses, courseDetail, openCheckin, timetable, people } from './account.js';
 import { calendar } from './calendar.js';
 import { assessments, assessment, marks, materialsPost, FRAME_HOSTS } from './teaching.js';
@@ -144,9 +144,9 @@ export default {
       res = new Response(res.body, { status, headers: res.headers });
     }
     // The chosen colour theme is set on <html> here, so every page arrives in it.
-    const palette = paletteFrom(request);
+    const attrs = themeAttrs(request);
     let body = res.body;
-    if (palette !== DEFAULT_PALETTE && (res.headers.get('content-type') || '').startsWith('text/html')) body = (await res.text()).replace('<html lang="en">', `<html lang="en" data-palette="${palette}">`);
+    if (attrs && (res.headers.get('content-type') || '').startsWith('text/html')) body = (await res.text()).replace('<html lang="en">', `<html lang="en"${attrs}>`);
     const out = new Response(body, res);
     for (const [k, v] of Object.entries(SECURITY_HEADERS)) if (!out.headers.has(k)) out.headers.set(k, v);
     return out;
