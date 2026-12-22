@@ -52,7 +52,7 @@ We use only what the site needs, with no advertising or tracking cookies:
 erionka_session keeps you signed in, for 14 days.
 erionka_oauth and erionka_pending finish signing in or checking in, for 10 minutes.
 erionka_device remembers your phone for class check-in, for 400 days.
-palette remembers your colour theme, for 400 days.
+palette and bg remember your colour theme and background, for 400 days.
 Your browser also stores check-ins waiting to be sent and the handbook chapters you have read.
 
 ## Your rights
