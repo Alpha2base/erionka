@@ -543,7 +543,7 @@ export async function marks(ctx, id) {
   const back = (msg) => go(ctx, `/assessments/${a.id}/marks`, msg);
   const { results: list } = await env.DB.prepare(`SELECT p.id, p.name, st.matric, s.status, s.auto_score, s.score, s.feedback, s.link, s.answers, s.submitted_at
     FROM registrations r JOIN people p ON p.id = r.person_id LEFT JOIN students st ON st.person_id = p.id AND st.account_id = r.account_id
-    LEFT JOIN submissions s ON s.assessment_id = ? AND s.person_id = p.id WHERE r.course_id = ? AND r.account_id = ? ORDER BY st.matric, p.name`).bind(a.id, a.course_id, account.id).all();
+    LEFT JOIN submissions s ON s.assessment_id = ? AND s.person_id = p.id WHERE r.course_id = ? AND +r.account_id = ? ORDER BY st.matric, p.name`).bind(a.id, a.course_id, account.id).all();
   if (request.method === 'POST') {
     need(rights.teach, 'Only the course’s lecturers can enter marks.');
     const fd = await request.formData();

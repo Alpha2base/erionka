@@ -375,6 +375,7 @@ export const HANDBOOK = [
     steps: [
       ['Country and time zone', 'Settings › choose the country. The time zone follows it (you can pick another one). Every date and time, from class times to assessment deadlines, uses it.'],
       ['Privacy notice', 'Write your department’s own privacy notice: what you keep and why. It is shown publicly at /privacy/ followed by your account’s address, next to Erionka’s own notice.'],
+      ['Site backup (platform owner only)', 'Department › Site backup, or Owner console › Backup. Download the whole site as one zip file, or upload one to put missing records back. Uploading never deletes anything.'],
     ],
     warn: ['Change the time zone before setting deadlines: times typed earlier keep their moment in time, so they will show differently.'],
     where: [['Settings', 'a:/settings'], ['Privacy notice', '/privacy']], demo: ['hod', '/settings'] },

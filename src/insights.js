@@ -23,7 +23,7 @@ export async function insightData({ env, account }, { rows, sem, scope, limits }
   const [meets, how, marks] = await env.DB.batch([
     env.DB.prepare('SELECT m.id, m.course_id, m.opens_at, m.mode, (SELECT COUNT(*) FROM checkins k WHERE k.meeting_id = m.id) AS present FROM meetings m WHERE m.account_id = ? ORDER BY m.opens_at').bind(account.id),
     env.DB.prepare(`SELECT m.course_id, COALESCE(k.method, CASE WHEN k.device IS NOT NULL THEN 'scan' ELSE 'code' END) AS method, k.offline, COUNT(*) AS n
-      FROM checkins k JOIN meetings m ON m.id = k.meeting_id WHERE k.account_id = ? GROUP BY m.course_id, 2, 3`).bind(account.id),
+      FROM meetings m CROSS JOIN checkins k ON k.meeting_id = m.id WHERE m.account_id = ? AND k.account_id = m.account_id GROUP BY m.course_id, 2, 3`).bind(account.id),
     env.DB.prepare(`SELECT a.id, a.course_id, a.title, a.kind, a.weight, a.published, a.released, COUNT(s.score) AS marked,
         SUM(CASE WHEN s.status IN ('submitted', 'marked') THEN 1 ELSE 0 END) AS handed, SUM(CASE WHEN s.status = 'submitted' THEN 1 ELSE 0 END) AS waiting,
         AVG(s.score * 100.0 / a.max_score) AS mean, SUM(CASE WHEN s.score * 100.0 / a.max_score >= ? THEN 1 ELSE 0 END) AS passed

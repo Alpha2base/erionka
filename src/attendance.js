@@ -36,7 +36,7 @@ const CODE_DAYS = [0, 1, 3, 7, 14, 30];
 const codeReason = (course, students, now = nowIso()) => course.code_until && course.code_until > now ? 'days' : course.code_small > 0 && students <= course.code_small ? 'small' : null;
 
 export async function codeAllowed(env, course) {
-  const n = (await env.DB.prepare('SELECT COUNT(*) AS n FROM registrations WHERE course_id = ? AND account_id = ?').bind(course.id, course.account_id).first()).n;
+  const n = (await env.DB.prepare('SELECT COUNT(*) AS n FROM registrations WHERE course_id = ? AND +account_id = ?').bind(course.id, course.account_id).first()).n;
   return Boolean(codeReason(course, n));
 }
 
@@ -128,7 +128,7 @@ export async function register(ctx, mid) {
       (SELECT 1 FROM phone_requests q WHERE q.person_id = p.id AND q.decision = 'approved' AND q.completed_at IS NULL AND q.effective_at > ?) AS changing, mb.name AS marked_by_name, sp.result AS spot
     FROM registrations r JOIN people p ON p.id = r.person_id LEFT JOIN students st ON st.person_id = p.id AND st.account_id = r.account_id
     LEFT JOIN checkins k ON k.meeting_id = ? AND k.person_id = p.id LEFT JOIN people mb ON mb.id = k.marked_by LEFT JOIN spot_checks sp ON sp.meeting_id = ? AND sp.person_id = p.id
-    WHERE r.course_id = ? AND r.account_id = ? ORDER BY st.matric, p.name`).bind(nowIso(), m.id, m.id, m.course_id, account.id).all();
+    WHERE r.course_id = ? AND +r.account_id = ? ORDER BY st.matric, p.name`).bind(nowIso(), m.id, m.id, m.course_id, account.id).all();
 
   if (request.method === 'POST') {
     need(rights.teach, 'Only the course’s lecturers can change the register.');

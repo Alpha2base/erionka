@@ -24,8 +24,8 @@ const PASS = 40;
 export async function courseTotals(env, accountId, { courseIds = null, personId = null, onlyReleased = false } = {}) {
   const { results } = await env.DB.prepare(`SELECT a.course_id, s.person_id, a.id AS aid, a.kind, a.weight, a.max_score, s.score
     FROM assessments a JOIN submissions s ON s.assessment_id = a.id
-    WHERE a.account_id = ? AND s.score IS NOT NULL AND (? = 0 OR a.released = 1) AND (? IS NULL OR s.person_id = ?)`)
-    .bind(accountId, onlyReleased ? 1 : 0, personId, personId).all();
+    WHERE a.account_id = ? AND s.score IS NOT NULL AND (? = 0 OR a.released = 1) ${personId ? 'AND s.account_id = a.account_id AND s.person_id = ?' : ''}`)
+    .bind(accountId, onlyReleased ? 1 : 0, ...(personId ? [personId] : [])).all();
   const { results: weights } = await env.DB.prepare(`SELECT course_id, SUM(weight) AS w, COUNT(*) AS n, SUM(released) AS rel FROM assessments WHERE account_id = ? AND (? = 0 OR released = 1) GROUP BY course_id`)
     .bind(accountId, onlyReleased ? 1 : 0).all();
   const wOf = new Map(weights.map((r) => [r.course_id, r]));
@@ -50,8 +50,10 @@ export async function courseTotals(env, accountId, { courseIds = null, personId 
 // Attendance per course and student: classes held and classes attended.
 async function attendance(env, accountId, personId = null) {
   const { results: held } = await env.DB.prepare('SELECT course_id, COUNT(*) AS n FROM meetings WHERE account_id = ? GROUP BY course_id').bind(accountId).all();
-  const { results: came } = await env.DB.prepare(`SELECT m.course_id, k.person_id, COUNT(*) AS n FROM checkins k JOIN meetings m ON m.id = k.meeting_id
-    WHERE k.account_id = ? AND (? IS NULL OR k.person_id = ?) GROUP BY m.course_id, k.person_id`).bind(accountId, personId, personId).all();
+  const { results: came } = await env.DB.prepare(personId
+    ? 'SELECT m.course_id, k.person_id, COUNT(*) AS n FROM checkins k JOIN meetings m ON m.id = k.meeting_id WHERE k.person_id = ?2 AND k.account_id = ?1 GROUP BY m.course_id, k.person_id'
+    // CROSS JOIN keeps this order: the department's own classes first, then only their check-ins.
+    : 'SELECT m.course_id, k.person_id, COUNT(*) AS n FROM meetings m CROSS JOIN checkins k ON k.meeting_id = m.id WHERE m.account_id = ? AND k.account_id = m.account_id GROUP BY m.course_id, k.person_id').bind(accountId, ...(personId ? [personId] : [])).all();
   const heldBy = new Map(held.map((r) => [r.course_id, r.n]));
   const cameBy = new Map(came.map((r) => [`${r.course_id}|${r.person_id}`, r.n]));
   return { held: (c) => heldBy.get(c) || 0, came: (c, p) => cameBy.get(`${c}|${p}`) || 0 };
@@ -248,7 +250,7 @@ async function staffAnalytics(ctx, sem, parts) {
   } else if (tab === 'attendance') {
     const { results: meets } = await env.DB.prepare('SELECT m.id, m.course_id, m.opens_at, m.mode, (SELECT COUNT(*) FROM checkins k WHERE k.meeting_id = m.id) AS present FROM meetings m WHERE m.account_id = ? ORDER BY m.opens_at').bind(account.id).all();
     const { results: how } = await env.DB.prepare(`SELECT m.course_id, COALESCE(k.method, CASE WHEN k.device IS NOT NULL THEN 'scan' ELSE 'code' END) AS method, SUM(k.offline) AS offline, COUNT(*) AS n
-      FROM checkins k JOIN meetings m ON m.id = k.meeting_id WHERE k.account_id = ? GROUP BY m.course_id, 2`).bind(account.id).all();
+      FROM meetings m CROSS JOIN checkins k ON k.meeting_id = m.id WHERE m.account_id = ? AND k.account_id = m.account_id GROUP BY m.course_id, 2`).bind(account.id).all();
     const ms = meets.filter((m) => shownIds.has(m.course_id));
     const size = new Map(shown.map((c) => [c.id, c.students]));
     // Weekly trend: average share of the class present, per week of the semester.

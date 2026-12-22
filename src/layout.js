@@ -356,7 +356,7 @@ const icon = (k) => raw(`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${
 function accountNav(account, access, active) {
   const base = `/a/${account.slug}`;
   const a = access || {};
-  const link = ([p, label, ic]) => html`<a href="${base + p}" class="${active === p ? 'on' : ''}" ${active === p ? raw('aria-current="page"') : ''}>${ic ? icon(ic) : ''}${label}</a>`;
+  const link = ([p, label, ic]) => html`<a href="${p.startsWith('/owner') ? p : base + p}" class="${active === p ? 'on' : ''}" ${active === p ? raw('aria-current="page"') : ''}>${ic ? icon(ic) : ''}${label}</a>`;
   const attendance = a.student && ['/attendance', a.staff ? 'My attendance' : 'Attendance'];
   const transcript = (a.student || a.manage || a.oversight || a.levels?.length) && ['/transcript', a.student && !a.staff ? 'Transcript' : 'Transcripts'];
   const pages = [['/calendar', 'Calendar'], ['/timetable', 'Timetable'], ['/courses', 'Courses'], ['/assessments', 'Assessments']];
@@ -364,7 +364,7 @@ function accountNav(account, access, active) {
     ['Teaching', 'teach', pages],
     ['Students', 'people', [(a.manage || a.lecturer) && ['/people', a.manage ? 'People' : 'Join requests'], ['/joiners', 'New in class'], (a.manage || a.lecturer) && ['/phones', 'Phones'], a.manage && ['/import', 'Import']]],
     ['Records', 'chart', [['/reports', 'Reports'], transcript, attendance]],
-    ['Department', 'building', [['/staff', 'Staff'], a.setsDates && ['/semester', 'Semester dates'], a.manage && ['/settings', 'Settings']]],
+    ['Department', 'building', [['/staff', 'Staff'], a.setsDates && ['/semester', 'Semester dates'], a.manage && ['/settings', 'Settings'], a.owner && ['/owner?tab=backup', 'Site backup']]],
   ] : [
     ['Learning', 'teach', pages],
     ['My record', 'chart', [attendance, ['/reports', 'My progress'], transcript]],
