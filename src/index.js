@@ -15,6 +15,7 @@ import { calendar } from './calendar.js';
 import { assessments, assessment, marks, materialsPost, moderationPost, FRAME_HOSTS } from './teaching.js';
 import { reports, attendancePage, directory, savePhone, transcript } from './reports.js';
 import { ownerConsole } from './owner.js';
+import { importPage } from './import.js';
 import { notificationsPage, accountSettings, accountPrivacy, profileSettings } from './notify.js';
 import { scan, done, livePage, liveStatus, closeMeeting, decideDevice } from './qr.js';
 import { personFromDevice } from './auth.js';
@@ -101,6 +102,7 @@ async function route(request, env) {
     if (rest === '/staff') return directory(actx);
     if (rest === '/notifications') return notificationsPage(actx);
     if (rest === '/settings') return accountSettings(actx);
+    if (rest === '/import') return importPage(actx);
     if (rest === '/privacy') return accountPrivacy(actx);
     if (rest === '/assessments') return assessments(actx);
     const as = /^\/assessments\/(\d+)(\/marks|\/moderation)?$/.exec(rest);

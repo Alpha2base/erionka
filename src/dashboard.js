@@ -19,6 +19,8 @@ const ICONS = {
   flag: '<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>',
   alert: '<path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18h.01"/>',
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  bell: '<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20a2 2 0 0 0 4 0"/>',
+  shield: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/>',
 };
 export const icon = (name) => raw(`<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`);
 
@@ -72,6 +74,8 @@ export async function dashboard(ctx, sem) {
     { href: `${base}/timetable`, ic: 'clock', label: 'Today', value: slots.length, sub: next ? `Next: ${next.code} ${fmtTime(next.start_min)}` : slots.length ? 'Done for the day' : 'No classes' },
     { href: `${base}/calendar`, ic: 'calendar', label: 'Calendar', value: events, sub: 'events in 7 days' },
   ];
+  const unread = (await env.DB.prepare('SELECT COUNT(*) AS n FROM notifications WHERE account_id = ? AND person_id = ? AND read_at IS NULL').bind(account.id, person.id).first()).n;
+  tiles.splice(1, 0, { href: `${base}/notifications`, ic: 'bell', label: 'Notifications', value: unread, sub: unread ? 'unread' : 'all caught up', tone: unread ? 'warn' : '' });
 
   if (access.student) {
     const att = await env.DB.prepare(`SELECT (SELECT COUNT(*) FROM meetings m JOIN registrations r ON r.course_id = m.course_id AND r.person_id = ? WHERE m.account_id = ? AND m.opens_at <= ?) AS held,
@@ -102,7 +106,17 @@ export async function dashboard(ctx, sem) {
       { href: `${base}/assessments`, ic: 'pen', label: 'To mark', value: toMark, sub: 'handed in, not marked', tone: toMark ? 'warn' : '' },
       { href: `${base}/reports`, ic: 'chart', label: 'Analytics', value: raw('&rarr;'), sub: 'grades, attendance, at risk' },
     );
+    // Marks waiting for this person to moderate: exams for the HOD, everything else for the rest of the course team.
+    const isHead = access.has('hod') || (access.has('admin') && !(await env.DB.prepare("SELECT 1 FROM roles WHERE account_id = ? AND role = 'hod' LIMIT 1").bind(account.id).first()));
+    const team = [...ids.teach, ...ids.moderate];
+    const toModerate = (await env.DB.prepare(`SELECT COUNT(*) AS n FROM assessments WHERE account_id = ? AND moderation = 'pending' AND moderation_sent_by != ?
+      AND ((kind = 'exam' AND ? = 1) OR (kind != 'exam' AND course_id IN (${team.map(() => '?').join(',') || 'NULL'})))`).bind(account.id, person.id, isHead ? 1 : 0, ...team).first()).n;
+    if (toModerate || team.length || isHead) tiles.push({ href: `${base}/assessments`, ic: 'shield', label: 'To moderate', value: toModerate, sub: 'marks waiting for approval', tone: toModerate ? 'warn' : '' });
     if (ids.teach.size) tiles.push({ href: `${base}/courses?show=teach`, ic: 'finger', label: 'Take attendance', value: raw('&rarr;'), sub: 'QR, typed code or by hand', tone: 'go' });
+  }
+  if (access.lecturer || access.manage) {
+    const n = (await env.DB.prepare("SELECT COUNT(*) AS n FROM join_requests WHERE account_id = ? AND via = 'qr' AND reviewed = 0").bind(account.id).first()).n;
+    if (n) tiles.push({ href: `${base}/people#scanned`, ic: 'user', label: 'Joined by scan', value: n, sub: 'new students to keep or remove', tone: 'warn' });
   }
   if (access.lecturer && !access.manage) {
     const n = (await env.DB.prepare("SELECT COUNT(*) AS n FROM join_requests WHERE account_id = ? AND status = 'pending' AND role = 'student'").bind(account.id).first()).n;
@@ -120,6 +134,8 @@ export async function dashboard(ctx, sem) {
   }
   if (access.setsDates) tiles.push({ href: `${base}/semester`, ic: 'flag', label: 'Semester dates', value: sem ? raw('&check;') : '!', sub: sem ? 'set' : 'not set yet', tone: sem ? '' : 'bad' });
   tiles.push({ href: `${base}/staff`, ic: 'people', label: 'Staff', value: raw('&rarr;'), sub: 'directory' });
+  tiles.push({ href: `${base}/privacy`, ic: 'shield', label: 'Privacy notice', value: raw('&rarr;'), sub: account.privacy_notice ? 'from your department' : 'not written yet' });
+  if (access.manage) tiles.push({ href: `${base}/settings`, ic: 'flag', label: 'Settings', value: raw('&rarr;'), sub: 'country, time zone, privacy notice' });
 
   return html`<section class="dash"><div class="hello"><h1>${greeting(person.name, here.hour)}</h1><p class="muted">${account.name}</p></div>${progress}
     <div class="tiles">${tiles.map(tile)}</div></section>`;

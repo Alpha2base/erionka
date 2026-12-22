@@ -261,6 +261,7 @@ export async function courses(ctx) {
     ${shown.map((c) => html`<tr><td>${access.staff || mine.has(c.id) ? html`<a href="/a/${account.slug}/courses/${c.id}">${c.code}</a>` : c.code}</td><td>${c.title}</td><td><span class="cat cat-${c.category}" title="${CATEGORIES[c.category]}">${c.category}</span></td><td>${c.level}</td><td>${c.units}</td><td>${c.lecturer || html`<span class="muted">not assigned</span>`}</td><td class="small">${c.team || ''}</td><td>${c.registered}</td>
       ${access.student ? html`<td>${mine.has(c.id) ? (c.category === 'C' ? html`<span class="tag ok-tag" title="Compulsory courses cannot be dropped">Registered</span>` : html`<form class="inline" method="post"><input type="hidden" name="course_id" value="${c.id}"><button class="quiet small" name="action" value="drop">Deregister</button></form>`) : canReg(c) ? html`<form class="inline" method="post"><input type="hidden" name="course_id" value="${c.id}"><button class="small" name="action" value="register">Register</button></form>` : ''}</td>` : ''}</tr>`)}</table>
     <p class="muted small">C: compulsory (cannot be dropped) · E: elective (choose from a list) · O: optional.${myProgramme ? ` Types shown are for ${myProgramme}.` : ''}${sem?.min_units || sem?.max_units ? ` Units this semester: ${sem.min_units || 0} to ${sem.max_units || 'no limit'}.` : ''}</p>` : html`<p class="muted">${list.length ? 'No courses match these filters.' : 'No courses yet.'}</p>`}
+    ${access.manage ? html`<p><a class="btn quiet" href="/a/${account.slug}/import">Import courses from CSV or Excel</a></p>` : ''}
     ${access.manage ? html`<h2>Type by programme</h2><p class="muted small">A course can be compulsory for one programme and elective or optional for another. Students see the type for the programme on their record.</p>
       ${types.length ? html`<table><tr><th>Course</th><th>Programme</th><th>Type</th></tr>${types.map((t) => html`<tr><td>${list.find((c) => c.id === t.course_id)?.code || t.course_id}</td><td>${t.programme}</td><td><span class="cat cat-${t.category}">${t.category}</span></td></tr>`)}</table>` : ''}
       <form class="box wide" method="post"><input type="hidden" name="action" value="type"><div class="row">
@@ -468,6 +469,24 @@ export async function people(ctx) {
       await audit(env, account.id, person.id, 'join.approve', `${jr.role} ${jr.person_id}`);
       return back(ctx, '/people', 'Approved.');
     }
+    if (f.action === 'keep' || f.action === 'unjoin') {
+      need(canApprove(access, 'student'));
+      const jr = await env.DB.prepare("SELECT * FROM join_requests WHERE id = ? AND account_id = ? AND via = 'qr' AND reviewed = 0").bind(Number(f.request_id), account.id).first();
+      if (!jr) return back(ctx, '/people', 'Error: that student was already reviewed.');
+      if (f.action === 'keep') {
+        await env.DB.prepare('UPDATE join_requests SET reviewed = 1, approved_by = ? WHERE id = ?').bind(person.id, jr.id).run();
+        await audit(env, account.id, person.id, 'join.keep', jr.person_id);
+        return back(ctx, '/people', 'Kept as a student.');
+      }
+      await env.DB.batch([
+        env.DB.prepare("DELETE FROM roles WHERE account_id = ? AND person_id = ? AND role = 'student'").bind(account.id, jr.person_id),
+        env.DB.prepare('DELETE FROM students WHERE account_id = ? AND person_id = ?').bind(account.id, jr.person_id),
+        env.DB.prepare('DELETE FROM registrations WHERE account_id = ? AND person_id = ?').bind(account.id, jr.person_id),
+        env.DB.prepare("UPDATE join_requests SET reviewed = 1, status = 'rejected', approved_by = ? WHERE id = ?").bind(person.id, jr.id),
+      ]);
+      await audit(env, account.id, person.id, 'join.remove', jr.person_id);
+      return back(ctx, '/people', 'Removed. Their past check-ins stay on the registers.');
+    }
     need(access.manage);
     if (f.action === 'role') {
       const role = f.role;
@@ -495,11 +514,17 @@ export async function people(ctx) {
   }
   const { results: allPending } = await env.DB.prepare("SELECT j.*, p.name, p.email FROM join_requests j JOIN people p ON p.id = j.person_id WHERE j.account_id = ? AND j.status = 'pending' ORDER BY j.created_at").bind(account.id).all();
   const pending = allPending.filter((j) => access.manage || j.role === 'student');
+  const { results: scanned } = await env.DB.prepare("SELECT j.*, p.name, p.email FROM join_requests j JOIN people p ON p.id = j.person_id WHERE j.account_id = ? AND j.via = 'qr' AND j.reviewed = 0 ORDER BY j.created_at DESC").bind(account.id).all();
   const { results: staff } = access.manage ? await env.DB.prepare("SELECT r.id, r.role, r.scope, p.id AS person_id, p.name, p.email, p.phone FROM roles r JOIN people p ON p.id = r.person_id WHERE r.account_id = ? AND r.role != 'student' ORDER BY r.role, p.name").bind(account.id).all() : { results: [] };
   const { results: students } = await env.DB.prepare("SELECT s.matric, s.level, p.name, p.email FROM students s JOIN people p ON p.id = s.person_id WHERE s.account_id = ? ORDER BY s.level, s.matric LIMIT 500").bind(account.id).all();
   const domainMatch = (email) => account.email_domain && email.toLowerCase().endsWith('@' + account.email_domain.toLowerCase());
   const asLabel = { student: 'Student', lecturer: 'Teacher (lecturer)', hod: 'Head of Department', admin: 'Administrator' };
   return view(ctx, 'People', '/people', html`<h1>People</h1><p>Join code: <strong>${account.join_code}</strong> · people enter it at <a href="/join">/join</a> and choose student, teacher, HOD or administrator.</p>
+    ${access.manage ? html`<p><a class="btn quiet" href="/a/${account.slug}/import">Import students from CSV or Excel</a></p>` : ''}
+    <h2 id="scanned">Joined by scanning a class code${scanned.length ? html` <span class="tag warn-tag">${scanned.length} to review</span>` : ''}</h2>
+    <p class="muted">These students joined straight away at their first QR check-in. Keep them, or remove anyone who is not in the department.</p>
+    ${scanned.length ? html`<table><tr><th>Name</th><th>Email</th><th>Matric · level</th><th>Joined</th><th></th></tr>${scanned.map((j) => html`<tr><td>${j.name}</td><td>${j.email}${domainMatch(j.email) ? html` <span class="tag">domain matches</span>` : ''}</td><td>${j.matric} · ${j.level}</td><td class="small">${fmtWhen(j.created_at, tzOf(account), { label: false })}</td>
+      <td><form class="inline" method="post"><input type="hidden" name="request_id" value="${j.id}"><button name="action" value="keep">Keep</button> <button class="quiet" name="action" value="unjoin">Remove</button></form></td></tr>`)}</table>` : html`<p class="muted">Nobody to review.</p>`}
     <h2>Waiting for approval</h2>
     <p class="muted">${access.manage ? 'Lecturers approve students; the HOD or an administrator approves lecturers; only an administrator approves a new HOD or administrator.' : 'As a lecturer you approve students who ask to join.'}</p>
     ${pending.length ? html`<table><tr><th>Name</th><th>Email</th><th>As</th><th>Matric · level</th><th></th></tr>${pending.map((j) => html`<tr><td>${j.name}</td><td>${j.email}${domainMatch(j.email) ? html` <span class="tag">domain matches</span>` : ''}</td><td>${asLabel[j.role] || j.role}</td><td>${j.matric ? `${j.matric} · ${j.level}` : ''}</td>

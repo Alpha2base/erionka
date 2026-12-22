@@ -11,6 +11,7 @@
 // automatically. A different phone is held as "pending" until the lecturer approves it ("see the
 // lecturer"). One phone cannot check in two students for the same class.
 
+import { notify } from './notify.js';
 import { html, raw, nowIso, randomId, shortCode, form, json, redirect, HttpError, parseLevel, levelInput, tzOf, tzLabel, fmtClock } from './util.js';
 import { page } from './layout.js';
 import {
@@ -234,8 +235,14 @@ export async function done(ctx) {
     await env.DB.batch([
       env.DB.prepare('INSERT INTO students (account_id, person_id, matric, level) VALUES (?, ?, ?, ?) ON CONFLICT (account_id, person_id) DO UPDATE SET matric = excluded.matric, level = excluded.level').bind(m.account_id, person.id, matric, level),
       env.DB.prepare("INSERT OR IGNORE INTO roles (person_id, account_id, role, scope, created_at) VALUES (?, ?, 'student', '', ?)").bind(person.id, m.account_id, nowIso()),
+      // Joined straight away; the course's lecturers review them afterwards (keep or remove).
+      env.DB.prepare(`INSERT INTO join_requests (account_id, person_id, role, matric, level, status, created_at, via, reviewed) VALUES (?, ?, 'student', ?, ?, 'approved', ?, 'qr', 0)
+        ON CONFLICT (account_id, person_id, role) DO UPDATE SET matric = excluded.matric, level = excluded.level, status = 'approved', via = 'qr', reviewed = 0, created_at = excluded.created_at`).bind(m.account_id, person.id, matric, level, nowIso()),
     ]);
     await audit(env, m.account_id, person.id, 'student registered by QR', matric);
+    const { results: team } = await env.DB.prepare("SELECT lecturer_id AS id FROM courses WHERE id = ? AND lecturer_id IS NOT NULL UNION SELECT person_id FROM course_staff WHERE course_id = ? AND role != 'moderator' UNION SELECT ? WHERE ? IS NOT NULL")
+      .bind(m.course_id, m.course_id, m.created_by, m.created_by).all();
+    await notify(env, m.account_id, team.map((t) => t.id), 'joined', `${person.name} (${matric}, ${level} level) joined by scanning the ${m.course_code} class code. Keep or remove them.`, `/a/${m.slug}/people#scanned`, person.id);
   }
 
   let device = await deviceOf(request);
