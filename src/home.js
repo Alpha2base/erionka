@@ -9,11 +9,13 @@ import { audit, slotsFor, currentSemester } from './data.js';
 import { icon } from './dashboard.js';
 import { HANDBOOK, GUIDE } from './guide.js';
 import { profileForm } from './settings.js';
+import { siteDetails } from './site.js';
 
 const flash = (url) => url.searchParams.get('msg') || '';
 
-export function landing(ctx) {
+export async function landing(ctx) {
   const { env, person } = ctx;
+  const site = await siteDetails(env);
   const panels = [
     ['Calendar', '📅', '#3b5bfd', 'Semester dates, exams and breaks for every level', '72%'],
     ['Timetable', '🕑', '#8b5cf6', 'Clash checks for venues, lecturers and levels', '88%'],
@@ -26,11 +28,11 @@ export function landing(ctx) {
     ['⚡', '#f59e0b', 'Clash checks', 'The timetable refuses double-booked venues, lecturers and levels before they reach students.'],
     ['📶', '#10b981', 'Weak-network ready', 'Check-ins are kept on the phone with no signal and sent when the connection returns.'],
   ];
-  return page({ title: 'Welcome', person, body: html`<section class="hero">
+  return page({ title: 'Welcome', person, body: html`${site.announcement ? html`<div class="note">${site.announcement}</div>` : ''}<section class="hero">
     <div>
       <span class="eyebrow">Open source · for universities everywhere</span>
-      <h1>Your department, <em>in one place.</em></h1>
-      <p class="lead">Erionka is a free, open-source academic platform for universities, colleges, faculties and departments anywhere in the world: semester dates, calendars, courses, timetables with clash checks, class check-in that works on weak networks, assessments, results and reports.</p>
+      <h1>${site.headline || html`Your department, <em>in one place.</em>`}</h1>
+      <p class="lead">${site.intro || html`Erionka is a free, open-source academic platform for universities, colleges, faculties and departments anywhere in the world: semester dates, calendars, courses, timetables with clash checks, class check-in that works on weak networks, assessments, results and reports.`}</p>
       <p class="name-line">Named from the Yorùbá <span lang="yo" class="yo">ẹ̀rí òǹkà</span>, “proof of figures”. <a href="#about">Why the name?</a></p>
       <div class="cta">${person ? html`<a class="btn" href="/me">Go to my page</a>` : html`<a class="btn" href="/login">Sign in with Google</a>`}
         <a class="btn quiet" href="/new">Open an account</a> <a class="btn quiet" href="/join">Join with a code</a> <a class="btn quiet" href="/guide">${icon('book')} How to use it</a></div>
@@ -85,7 +87,7 @@ export function landing(ctx) {
   <h2 class="reveal">What it does</h2>
   <div class="features">${features.map(([ico, c, t, d]) => html`<div class="card feature reveal" data-tilt style="--c:${c}"><div class="ico">${ico}</div><h3>${t}</h3><p>${d}</p></div>`)}</div>
   <p class="muted foot"><span>Any university, faculty or department can open its own account. Small accounts (up to 50 students) are free.</span>
-    <span>Source code: <a href="https://github.com/Alpha2base/erionka">github.com/Alpha2base/erionka</a> (AGPL-3.0). <a href="/privacy">Privacy</a></span></p>` });
+    <span>${site.operator ? html`Run by ${site.operator}. ` : ''}${site.email ? html`<a href="mailto:${site.email}">${site.email}</a> · ` : ''}<a href="/privacy">Privacy</a> · <a href="/owner/login">Owner sign-in</a></span></p>` });
 }
 
 export function login(ctx) {

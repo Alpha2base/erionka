@@ -8,13 +8,19 @@ import { audit, myCourseIds } from './data.js';
 import { COUNTRIES, ZONES, countryByCode, tzForCountry, validTz, tzOf, tzShort, localDate, localTime } from './tz.js';
 import { CHANNELS, waNumber } from './notify.js';
 import { isOwner } from './auth.js';
+import { siteDetails } from './site.js';
+import { gapsIn, privacyDraft } from './privacy-draft.js';
 
 const need = (ok, msg = 'You do not have access to this page.') => { if (!ok) throw new HttpError(403, msg); };
 const go = (ctx, path, msg) => redirect(`/a/${ctx.account.slug}${path}${msg ? `?msg=${encodeURIComponent(msg)}` : ''}`);
 const MAX_NOTICE = 20000;
 
-// Plain text with blank lines between paragraphs, shown safely.
-export const paragraphs = (text) => String(text || '').split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean).map((p) => html`<p>${p.split('\n').map((l, i) => html`${i ? html`<br>` : ''}${l}`)}</p>`);
+// Plain text with blank lines between paragraphs, shown safely. A paragraph may open with a "## Heading" line.
+export const paragraphs = (text) => String(text || '').split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean).map((p) => {
+  const lines = p.split('\n');
+  const heading = lines[0].startsWith('## ') ? lines.shift().slice(3) : '';
+  return html`${heading ? html`<h2>${heading}</h2>` : ''}${lines.length ? html`<p>${lines.map((l, i) => html`${i ? html`<br>` : ''}${l}`)}</p>` : ''}`;
+});
 
 // ---------------------------------------------------------------- account settings
 
@@ -80,19 +86,43 @@ export async function privacyPage(ctx, slug = null) {
     ${(await platformPrivacy(env)) ? '' : html`<p class="muted">Pilot notice: this is a pilot. The full privacy policy will be published here before any real department's data is added.</p>`}` });
 }
 
-// Owner console: edit the platform notice.
+const setSetting = (env, key, value) => env.DB.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value').bind(key, value).run();
+const dropSetting = (env, key) => env.DB.prepare('DELETE FROM settings WHERE key = ?').bind(key).run();
+
+// Owner console: save the platform notice as a private draft, or publish it.
 export async function savePlatformPrivacy(ctx) {
   const { env, person, request } = ctx;
   if (!isOwner(env, person)) throw new HttpError(403, 'Only the platform owner can change the platform privacy notice.');
   const f = await form(request);
   const notice = String(f.privacy_notice || '').replace(/\r\n/g, '\n').trim().slice(0, MAX_NOTICE);
-  if (notice) await env.DB.prepare("INSERT INTO settings (key, value) VALUES ('privacy_notice', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").bind(notice).run();
-  else await env.DB.prepare("DELETE FROM settings WHERE key = 'privacy_notice'").run();
-  return redirect('/owner?msg=' + encodeURIComponent(notice ? 'Platform privacy notice published at /privacy.' : 'Platform privacy notice reset to the default.'));
+  const back = (m) => redirect('/owner?msg=' + encodeURIComponent(m));
+  if (f.action === 'draft') {
+    if (notice) await setSetting(env, 'privacy_draft', notice); else await dropSetting(env, 'privacy_draft');
+    return back(notice ? 'Privacy policy draft saved. The public page has not changed.' : 'Privacy policy draft cleared.');
+  }
+  // Shown again rather than redirected, so nothing typed is lost.
+  const gaps = gapsIn(notice);
+  if (gaps.length) return page({ title: 'Privacy policy', person, flash: `Error: not published. Replace ${gaps.join(', ')} first.`, body: platformPrivacyForm({ text: notice, state: 'Not published: gaps are left in the text.' }) });
+  if (notice) await setSetting(env, 'privacy_notice', notice); else await dropSetting(env, 'privacy_notice');
+  await dropSetting(env, 'privacy_draft');
+  await audit(env, null, person.id, 'site.privacy', `${notice.length} characters`);
+  return back(notice ? 'Platform privacy notice published at /privacy.' : 'Platform privacy notice reset to the default.');
 }
 
-export const platformPrivacyForm = (text) => html`<h2>Platform privacy notice</h2><p class="muted">Shown at <a href="/privacy">/privacy</a> and under every account’s own notice. Leave a blank line between paragraphs; leave empty for the default.</p>
-  <form class="box wide" method="post" action="/owner/privacy"><label>Notice<textarea name="privacy_notice" rows="12" maxlength="${MAX_NOTICE}">${text || ''}</textarea></label><button>Save and publish</button></form>`;
+// What the owner's editor opens with: their saved draft, else the published notice, else the suggested policy.
+export async function privacyEditor(env, site = null) {
+  const draft = (await env.DB.prepare("SELECT value FROM settings WHERE key = 'privacy_draft'").first())?.value;
+  if (draft) return { text: draft, state: 'You are editing a saved draft that is not public yet.' };
+  const published = await platformPrivacy(env);
+  if (published) return { text: published, state: 'This is the published policy.' };
+  const suggested = privacyDraft(site || await siteDetails(env), fmtDate(nowIso().slice(0, 10)));
+  return { text: suggested, state: 'Suggested policy, not public yet. Save your site details first to fill in the gaps, then check every line. Have a data protection lawyer review it before real student data is added.' };
+}
+
+export const platformPrivacyForm = ({ text, state }) => html`<h2 id="privacy">Platform privacy policy</h2><div class="note">${state}</div>
+  <p class="muted">Published at <a href="/privacy">/privacy</a> and under every account’s own notice. Leave a blank line between paragraphs and start a heading with ##. Publish an empty box to go back to the short default.</p>
+  <form class="box wide" method="post" action="/owner/privacy"><label>Policy<textarea name="privacy_notice" rows="24" maxlength="${MAX_NOTICE}">${text}</textarea></label>
+    <p><button name="action" value="publish">Save and publish</button> <button class="quiet" name="action" value="draft">Save draft</button></p></form>`;
 
 // ---------------------------------------------------------------- profile
 

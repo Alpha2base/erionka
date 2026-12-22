@@ -20,6 +20,7 @@ import { personFromDevice } from './auth.js';
 import { demoPage, demoSignIn } from './demo.js';
 import { MANIFEST, ICON, SERVICE_WORKER, APP_JS } from './static.js';
 import { accountSettings, joiners, privacyPage, savePlatformPrivacy, saveProfile } from './settings.js';
+import { ownerLogin, saveSiteDetails } from './site.js';
 import { notificationsPage } from './notify.js';
 import { transcript } from './transcript.js';
 import { importPage } from './import.js';
@@ -78,6 +79,8 @@ async function route(request, env) {
   if (path === '/me/phone' && method === 'POST') return savePhone(ctx);
   if (path === '/me/settings' && method === 'POST') return saveProfile(ctx);
   if (path === '/owner/privacy' && method === 'POST') return savePlatformPrivacy(ctx);
+  if (path === '/owner/site' && method === 'POST') return saveSiteDetails(ctx);
+  if (path === '/owner/login') return ownerLogin(ctx);
   if (path === '/me') return me(ctx);
   if (path === '/new') return openAccount(ctx);
   if (path === '/join') return join(ctx);

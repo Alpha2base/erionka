@@ -20,6 +20,8 @@ Until the two secrets exist, pushes still run the tests; the deploy step is skip
 
 Cloudflare dashboard → Workers & Pages → erionka → Settings → Variables and secrets → set `OWNER_EMAILS` to your Google email address (comma-separated for more than one). Deploys keep it.
 
+Once Google sign-in (step 3) works, sign in at `/owner/login`. The owner console at `/owner` shows every account and who has access, and lets you edit the site details and the privacy policy. Save the site details first: they fill the gaps in the suggested policy, which stays private until you publish it.
+
 ## 3. Google sign-in
 
 1. console.cloud.google.com → create a project (for example "Erionka").

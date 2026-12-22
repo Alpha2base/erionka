@@ -1,13 +1,17 @@
-// Platform owner console: every account, verification, and usage at a glance.
+// Platform owner console: every account, verification and usage at a glance, who has access, the site details
+// and the platform privacy policy.
 
 import { html, form, redirect, nowIso, fmtDate, HttpError } from './util.js';
 import { page } from './layout.js';
 import { isOwner } from './auth.js';
 import { audit } from './data.js';
-import { platformPrivacy, platformPrivacyForm } from './settings.js';
+import { platformPrivacyForm, privacyEditor } from './settings.js';
+import { siteDetails, siteForm } from './site.js';
+import { ROLE_LABELS } from './roles.js';
 
 export async function ownerConsole(ctx) {
   const { env, person, request, url } = ctx;
+  if (!person) return redirect('/owner/login');
   if (!isOwner(env, person)) throw new HttpError(403, 'Owner console: only the platform owner can open this.');
   if (request.method === 'POST') {
     const f = await form(request);
@@ -29,9 +33,14 @@ export async function ownerConsole(ctx) {
   const { results } = await env.DB.prepare(`SELECT a.*, (SELECT COUNT(*) FROM roles r WHERE r.account_id = a.id AND r.role = 'student') AS students,
       (SELECT p.email FROM roles r JOIN people p ON p.id = r.person_id WHERE r.account_id = a.id AND r.role = 'admin' ORDER BY r.id LIMIT 1) AS contact
     FROM accounts a ORDER BY a.verified, a.created_at DESC`).all();
+  const { results: managers } = await env.DB.prepare(`SELECT p.name, p.email, r.role, a.name AS account, a.slug FROM roles r JOIN people p ON p.id = r.person_id JOIN accounts a ON a.id = r.account_id
+    WHERE r.role IN ('admin', 'hod') AND a.demo = 0 ORDER BY a.name, r.role, p.name LIMIT 200`).all();
+  const owners = String(env.OWNER_EMAILS || '').split(',').map((s) => s.trim()).filter(Boolean);
+  const site = await siteDetails(env);
   const verified = results.filter((a) => a.verified).length;
   const students = results.reduce((n, a) => n + a.students, 0);
   return page({ title: 'Owner console', person, flash: url.searchParams.get('msg') || '', body: html`<h1>Owner console</h1>
+    <p><a class="btn quiet small" href="#access">Who has access</a> <a class="btn quiet small" href="#site">Site details</a> <a class="btn quiet small" href="#privacy">Privacy policy</a></p>
     <div class="cards"><div class="card"><div class="k">Accounts</div><div class="v">${results.length}</div></div>
       <div class="card"><div class="k">Awaiting verification</div><div class="v">${results.length - verified}</div></div>
       <div class="card"><div class="k">Students on platform</div><div class="v">${students}</div></div></div>
@@ -42,5 +51,12 @@ export async function ownerConsole(ctx) {
         ? html`<button class="quiet" name="action" value="unverify">Unverify</button>`
         : html`<input type="number" name="cap" value="1000" min="50" style="width:90px" aria-label="Student limit"> <button name="action" value="verify">Verify</button>`}</form></td></tr>`)}</table>
     <p class="muted">Verify only after checking the official email domain or a signed letter from the HOD or registrar.</p>
-    ${platformPrivacyForm(await platformPrivacy(env))}` });
+    <h2 id="access">Who has access</h2>
+    <p class="muted">Owners can open every account and this console. Change them in Cloudflare (OWNER_EMAILS). Administrators and Heads of Department manage only their own account: change them on its People page.</p>
+    <table><tr><th>Person</th><th>Access</th><th>Where</th></tr>
+    ${owners.map((e) => html`<tr><td>${e}</td><td>Owner</td><td>Whole site</td></tr>`)}
+    ${managers.map((m) => html`<tr><td>${m.name}<div class="muted small">${m.email}</div></td><td>${ROLE_LABELS[m.role]}</td><td><a href="/a/${m.slug}/people">${m.account}</a></td></tr>`)}</table>
+    ${managers.length === 200 ? html`<p class="muted">Only the first 200 are listed.</p>` : ''}
+    ${siteForm(site)}
+    ${platformPrivacyForm(await privacyEditor(env, site))}` });
 }

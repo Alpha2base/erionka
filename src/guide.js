@@ -568,7 +568,7 @@ export async function guidePage(ctx) {
       <div class="hb-main">
         <p class="no-hits muted" hidden>No chapter matches that search.</p>
         ${HANDBOOK.map((c, i) => chapterHtml(ctx, c, i, mySlug, demoSlug))}
-        <p class="muted small">Still stuck? Ask your department’s administrator, or try everything safely in the <a href="/demo">demo</a>. Erionka is open source: <a href="https://github.com/Alpha2base/erionka">github.com/Alpha2base/erionka</a>.</p>
+        <p class="muted small">Still stuck? Ask your department’s administrator, or try everything safely in the <a href="/demo">demo</a>.</p>
       </div>
     </div>
     <a class="to-top btn" href="#top" aria-label="Back to top">↑</a>
