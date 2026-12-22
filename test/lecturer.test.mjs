@@ -143,6 +143,10 @@ test('demo for the owner only: strangers cannot open, join, scan or keep using i
   // The owner opens it, moves between people, and comes back.
   const owner = t.browser(); await owner.google('owner@example.com');
   assert.match((await owner.req('/')).text, /href="\/demo"/);
+  assert.match((await owner.req('/owner')).text, /href="\/owner\?tab=demo"/);
+  assert.match((await owner.req('/owner?tab=demo')).text, /Sign in as hod/);
+  assert.match((await owner.req(S)).text, /<a href="\/demo">[^<]*<svg/);
+  assert.notEqual((await stranger.req('/owner?tab=demo')).status, 200);
   assert.equal((await owner.demo('lecturer')).status, 303);
   const open = await owner.req(`${S}/courses/9203/attendance`, { form: { mode: 'fixed' } });
   const m = await t.row('SELECT * FROM meetings WHERE id = ?', Number(/meetings\/(\d+)/.exec(open.location)[1]));

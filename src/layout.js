@@ -322,7 +322,7 @@ function pagenav(account, person, active, title) {
 // The menu: tabs that open to show their pages, one at a time (plain <details>, so it works without scripts).
 // The tab holding the current page starts open.
 const ICONS = {
-  home: 'M3 11l9-7 9 7M5 10v10h5v-6h4v6h5V10', bell: 'M6 16V11a6 6 0 1 1 12 0v5l2 2H4zM10 21h4', teach: 'M3 5h7a2 2 0 0 1 2 2v13a2 2 0 0 0-2-2H3zM21 5h-7a2 2 0 0 0-2 2v13a2 2 0 0 1 2-2h7z',
+  demo: 'M5 21V4h11l-2 4 2 4H5', home: 'M3 11l9-7 9 7M5 10v10h5v-6h4v6h5V10', bell: 'M6 16V11a6 6 0 1 1 12 0v5l2 2H4zM10 21h4', teach: 'M3 5h7a2 2 0 0 1 2 2v13a2 2 0 0 0-2-2H3zM21 5h-7a2 2 0 0 0-2 2v13a2 2 0 0 1 2-2h7z',
   people: 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 6.5M18 14.5a6.5 6.5 0 0 1 3.5 5.5', chart: 'M4 20V10M10 20V4M16 20v-7M21 20H3', building: 'M4 21V5l8-3v19M12 8h8v13M2 21h20M7 8h2M7 12h2M7 16h2M15 12h2M15 16h2',
 };
 const icon = (k) => raw(`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[k]}"/></svg>`);
@@ -347,5 +347,5 @@ function accountNav(account, access, active) {
     const list = items.filter(Boolean), here = list.some(([p]) => p === active);
     return html`<details name="menu" class="${here ? 'here' : ''}" ${here ? raw('open') : ''}><summary>${icon(ic)}${label}</summary><div class="sub">${list.map(link)}</div></details>`;
   };
-  return html`<nav class="side" aria-label="Main menu">${link(['', 'Dashboard', 'home'])}${a.member ? link(['/notifications', 'Notifications', 'bell']) : ''}${tabs.map(tab)}${a.staff ? '' : link(['/staff', 'Staff', 'people'])}</nav>`;
+  return html`<nav class="side" aria-label="Main menu">${link(['', 'Dashboard', 'home'])}${a.member ? link(['/notifications', 'Notifications', 'bell']) : ''}${tabs.map(tab)}${a.staff ? '' : link(['/staff', 'Staff', 'people'])}${a.demo ? html`<a href="/demo">${icon('demo')}Demo</a>` : ''}</nav>`;
 }
