@@ -178,6 +178,7 @@ export function demoExtrasSql(now = nowIso()) {
     ...inserts('assessments', ['id', 'account_id', 'course_id', 'kind', 'title', 'instructions', 'mode', 'max_score', 'weight', 'opens_at', 'due_at', 'time_limit_min', 'shuffle', 'published', 'released', 'created_by', 'created_at'], asm),
     ...inserts('questions', ['id', 'account_id', 'assessment_id', 'position', 'type', 'prompt', 'options', 'answer', 'points', 'required'], qs),
     ...inserts('submissions', ['account_id', 'assessment_id', 'person_id', 'status', 'answers', 'link', 'auto_score', 'score', 'feedback', 'started_at', 'submitted_at', 'marked_by', 'marked_at'], subs),
+    `UPDATE assessments SET moderation = 'approved', moderation_sent_by = created_by, moderated_by = CASE WHEN kind = 'exam' THEN 'demo-hod' WHEN course_id = 9203 THEN 'demo-lecturer-2' ELSE 'demo-lecturer' END, moderated_at = ${lit(now)} WHERE account_id = ${lit(A)} AND released = 1`,
   ];
 }
 

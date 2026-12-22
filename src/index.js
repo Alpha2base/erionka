@@ -12,7 +12,7 @@ import { guidePage } from './guide.js';
 import { paletteFrom, DEFAULT_PALETTE } from './palettes.js';
 import { overview, semesters, courses, courseDetail, openCheckin, timetable, people } from './account.js';
 import { calendar } from './calendar.js';
-import { assessments, assessment, marks, materialsPost, FRAME_HOSTS } from './teaching.js';
+import { assessments, assessment, marks, materialsPost, moderationPost, FRAME_HOSTS } from './teaching.js';
 import { reports, attendancePage, directory, savePhone } from './reports.js';
 import { ownerConsole } from './owner.js';
 import { notificationsPage, accountSettings, accountPrivacy, profileSettings } from './notify.js';
@@ -102,8 +102,12 @@ async function route(request, env) {
     if (rest === '/settings') return accountSettings(actx);
     if (rest === '/privacy') return accountPrivacy(actx);
     if (rest === '/assessments') return assessments(actx);
-    const as = /^\/assessments\/(\d+)(\/marks)?$/.exec(rest);
-    if (as) { if (!access.member) throw new HttpError(403, 'You are not a member of this account.'); return as[2] ? marks(actx, Number(as[1])) : assessment(actx, Number(as[1])); }
+    const as = /^\/assessments\/(\d+)(\/marks|\/moderation)?$/.exec(rest);
+    if (as) {
+      if (!access.member) throw new HttpError(403, 'You are not a member of this account.');
+      if (as[2] === '/moderation') { if (method !== 'POST') return redirect(`/a/${account.slug}/assessments/${as[1]}`); return moderationPost(actx, Number(as[1])); }
+      return as[2] ? marks(actx, Number(as[1])) : assessment(actx, Number(as[1]));
+    }
     const c = /^\/courses\/(\d+)(\/checkin|\/materials|\/attendance)?$/.exec(rest);
     if (c && !c[2]) { if (!access.member) throw new HttpError(403, 'You are not a member of this account.'); return courseDetail(actx, Number(c[1])); }
     if (c && c[2] === '/checkin' && method === 'POST') return openCheckin(actx, Number(c[1]));

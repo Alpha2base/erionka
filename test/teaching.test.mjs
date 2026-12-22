@@ -108,10 +108,42 @@ test('quiz end to end: build, publish, take, mark automatically, release, see in
   assert.match(msg(await req(A, { method: 'POST', as: 'student', form: { action: 'submit' } })), /already handed this in/);
   // Not released: the mark is hidden from the student's progress page.
   assert.doesNotMatch((await req(`${S}/reports`, { as: 'student' })).text, /Pop quiz/);
+  // Results cannot be released before moderation by another member of the course team.
+  assert.match(msg(await req(A, { method: 'POST', as: 'lecturer', form: { action: 'release' } })), /only after moderation/);
+  await login('hod');
+  const sent = await req(`${A}/moderation`, { method: 'POST', as: 'lecturer', form: { action: 'send' } });
+  assert.match(sent.text, /Sent inside Erionka to/);
+  assert.match(sent.text, /Dr Ada Okoro/);
+  // The sender cannot approve their own marks; another tutor on the course (here the moderator) can.
+  assert.equal((await req(`${A}/moderation`, { method: 'POST', as: 'lecturer', form: { action: 'approve' } })).status, 403);
+  const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM notifications WHERE person_id = 'demo-hod' AND kind = 'moderation'").first();
+  assert.ok(n.n >= 1);
+  assert.match((await req(`${A}/moderation`, { method: 'POST', as: 'hod', form: { action: 'approve' } })).text, /Marks approved/);
   await req(A, { method: 'POST', as: 'lecturer', form: { action: 'release' } });
   const mine = await req(`${S}/reports`, { as: 'student' });
   assert.match(mine.text, /Pop quiz/);
   assert.match(mine.text, /10 \/ 10/);
+  // Changing a mark after approval is logged, hides the results and needs moderation again.
+  const changed = await req(`${A}/marks`, { method: 'POST', as: 'lecturer', form: { paste: 'CSC/2024/001, 8' } });
+  assert.match(msg(changed), /send them for moderation again/);
+  const after = await env.DB.prepare('SELECT moderation, released FROM assessments WHERE id = ?').bind(id).first();
+  assert.deepEqual([after.moderation, after.released], ['none', 0]);
+  const log = await env.DB.prepare('SELECT old_score, new_score, changed_by FROM mark_changes WHERE assessment_id = ?').bind(id).first();
+  assert.deepEqual([log.old_score, log.new_score, log.changed_by], [10, 8, 'demo-lecturer']);
+});
+
+test('exams are moderated by the Head of Department only', async () => {
+  const { req, login } = setup();
+  await login('lecturer', 'hod');
+  const E = `${S}/assessments/9504`;
+  await req(`${E}/marks`, { method: 'POST', as: 'lecturer', form: { paste: 'CSC/2024/002, 55' } });
+  const sent = await req(`${E}/moderation`, { method: 'POST', as: 'lecturer', form: { action: 'send' } });
+  assert.match(sent.text, /Dr Ada Okoro/);
+  assert.doesNotMatch(sent.text, /Musa|lecturer-2/);
+  assert.match(msg(await req(`${E}/moderation`, { method: 'POST', as: 'hod', form: { action: 'return' } })), /say what needs changing/);
+  assert.match((await req(`${E}/moderation`, { method: 'POST', as: 'hod', form: { action: 'return', note: 'Check script 2' } })).text, /Marks returned/);
+  const page = await req(E, { as: 'lecturer' });
+  assert.match(page.text, /Check script 2/);
 });
 
 test('mark sheet accepts pasted "matric, mark" lines', async () => {

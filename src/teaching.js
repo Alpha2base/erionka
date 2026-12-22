@@ -3,8 +3,9 @@
 
 import { html, raw, form, redirect, nowIso, fmtDate, HttpError, tzOf, tzLabel, local, fmtWhen, zonedToUtc } from './util.js';
 import { page } from './layout.js';
-import { myCourseIds, studentRecord } from './data.js';
+import { myCourseIds, studentRecord, audit } from './data.js';
 import { wantExport, exportBar, exportResponse } from './export.js';
+import { notify, peopleById, tellPanel } from './notify.js';
 
 const need = (ok, msg = 'You do not have access to this page.') => { if (!ok) throw new HttpError(403, msg); };
 const view = (ctx, title, active, body) => page({ title, person: ctx.person, account: ctx.account, access: ctx.access, active, body, flash: ctx.url.searchParams.get('msg') || '' });
@@ -213,6 +214,88 @@ async function getAssessment(ctx, id) {
   if (!a) throw new HttpError(404, 'Assessment not found.');
   return a;
 }
+// ---------------------------------------------------------------- moderation
+// Marks are checked before results are released. An exam is moderated by the Head of Department
+// (an administrator when the account has no HOD). Anything else is moderated by another member of the
+// course team (leader, lecturer or moderator) who did not send it; with nobody else on the team, the HOD.
+export const MODERATION = { none: 'Not sent for moderation', pending: 'Waiting for moderation', approved: 'Approved by moderator', returned: 'Returned by moderator' };
+
+async function headsOf(ctx) {
+  const { env, account } = ctx;
+  const { results } = await env.DB.prepare("SELECT DISTINCT person_id, role FROM roles WHERE account_id = ? AND role IN ('hod', 'admin')").bind(account.id).all();
+  const hods = results.filter((r) => r.role === 'hod').map((r) => r.person_id);
+  return hods.length ? hods : results.map((r) => r.person_id);
+}
+
+export async function moderatorsFor(ctx, a) {
+  const sender = a.moderation_sent_by || ctx.person.id;
+  if (a.kind === 'exam') return (await headsOf(ctx)).filter((id) => id !== sender);
+  const { results } = await ctx.env.DB.prepare(`SELECT lecturer_id AS person_id FROM courses WHERE id = ? AND account_id = ? AND lecturer_id IS NOT NULL
+    UNION SELECT person_id FROM course_staff WHERE course_id = ? AND account_id = ?`).bind(a.course_id, ctx.account.id, a.course_id, ctx.account.id).all();
+  const team = [...new Set(results.map((r) => r.person_id))].filter((id) => id !== sender);
+  return team.length ? team : (await headsOf(ctx)).filter((id) => id !== sender);
+}
+
+export async function moderationPost(ctx, id) {
+  const { env, account, person, request } = ctx;
+  const a = await getAssessment(ctx, id);
+  const rights = await courseRights(ctx, { id: a.course_id });
+  const f = await form(request);
+  const back = (msg) => go(ctx, `/assessments/${a.id}`, msg);
+  const link = `/a/${account.slug}/assessments/${a.id}/marks`;
+  const now = nowIso();
+  if (f.action === 'send') {
+    need(rights.teach, 'Only the course’s lecturers can send marks for moderation.');
+    const mods = await moderatorsFor(ctx, { ...a, moderation_sent_by: person.id });
+    if (!mods.length) return back('Error: there is nobody else to moderate this. Add another lecturer or moderator to the course, or a Head of Department.');
+    await env.DB.prepare("UPDATE assessments SET moderation = 'pending', moderation_sent_by = ?, moderated_by = NULL, moderated_at = NULL, moderation_note = NULL WHERE id = ? AND account_id = ?").bind(person.id, a.id, account.id).run();
+    const text = `${person.name} sent ${a.code} ${a.title} (${KINDS[a.kind]}) for moderation. Check the marks and approve or return them.`;
+    await notify(env, account.id, mods, 'moderation', text, link, person.id);
+    await audit(env, account.id, person.id, 'moderation_sent', `${a.id}`);
+    const people = await peopleById(env, mods);
+    return view(ctx, 'Sent for moderation', '/assessments', html`<h1>Sent for moderation</h1><p>${a.code} · ${a.title}</p>
+      ${tellPanel(people, `Erionka: moderate ${a.code} ${a.title}`, `${text} https://${new URL(request.url).host}${link}`)}
+      <p><a class="btn" href="/a/${account.slug}/assessments/${a.id}">Back to the assessment</a></p>`);
+  }
+  if (f.action === 'approve' || f.action === 'return') {
+    need(a.moderation === 'pending', 'This is not waiting for moderation.');
+    need((await moderatorsFor(ctx, a)).includes(person.id), a.kind === 'exam' ? 'Exams are moderated by the Head of Department.' : 'Another member of the course team moderates this.');
+    const note = String(f.note || '').trim().slice(0, 1000);
+    if (f.action === 'return' && !note) return back('Error: say what needs changing before returning the marks.');
+    const state = f.action === 'approve' ? 'approved' : 'returned';
+    await env.DB.prepare('UPDATE assessments SET moderation = ?, moderated_by = ?, moderated_at = ?, moderation_note = ? WHERE id = ? AND account_id = ?').bind(state, person.id, now, note || null, a.id, account.id).run();
+    const text = state === 'approved' ? `${person.name} approved the marks for ${a.code} ${a.title}. You can now release results.` : `${person.name} returned the marks for ${a.code} ${a.title}: ${note}`;
+    await notify(env, account.id, [a.moderation_sent_by], 'moderation', text, `/a/${account.slug}/assessments/${a.id}`, person.id);
+    await audit(env, account.id, person.id, `moderation_${state}`, `${a.id}`);
+    const people = await peopleById(env, [a.moderation_sent_by].filter(Boolean));
+    return view(ctx, state === 'approved' ? 'Approved' : 'Returned', '/assessments', html`<h1>${state === 'approved' ? 'Marks approved' : 'Marks returned'}</h1><p>${a.code} · ${a.title}</p>
+      ${tellPanel(people, `Erionka: ${a.code} ${a.title} ${state}`, `${text} https://${new URL(request.url).host}/a/${account.slug}/assessments/${a.id}`)}
+      <p><a class="btn" href="/a/${account.slug}/assessments/${a.id}">Back to the assessment</a></p>`);
+  }
+  return back();
+}
+
+async function moderationPanel(ctx, a, rights) {
+  const { env, account, person } = ctx;
+  const base = `/a/${account.slug}/assessments/${a.id}/moderation`;
+  const mods = a.moderation === 'pending' ? await moderatorsFor(ctx, a) : [];
+  const names = a.moderated_by || a.moderation_sent_by ? await peopleById(env, [a.moderated_by, a.moderation_sent_by].filter(Boolean)) : [];
+  const nameOf = (id) => names.find((p) => p.id === id)?.name || 'someone';
+  const { results: changes } = await env.DB.prepare(`SELECT mc.*, p.name AS student, b.name AS by_name FROM mark_changes mc JOIN people p ON p.id = mc.person_id JOIN people b ON b.id = mc.changed_by
+    WHERE mc.assessment_id = ? AND mc.account_id = ? ORDER BY mc.changed_at DESC, mc.id DESC LIMIT 20`).bind(a.id, account.id).all();
+  const who = a.kind === 'exam' ? 'the Head of Department' : 'another member of the course team';
+  return html`<div class="card moderation m-${a.moderation}"><h2>Moderation <span class="tag">${MODERATION[a.moderation]}</span></h2>
+    <p class="small muted">${KINDS[a.kind]}: moderated by ${who}. Results can be released only after approval, and changing a mark after approval sends it back for moderation.</p>
+    ${a.moderation === 'pending' ? html`<p>Sent by ${nameOf(a.moderation_sent_by)}.</p>` : ''}
+    ${a.moderation === 'approved' ? html`<p>${a.moderated_by ? `Approved by ${nameOf(a.moderated_by)} on ${fmtWhen(a.moderated_at, tzOf(account))}.` : 'Released before moderation began, so counted as approved.'}</p>` : ''}
+    ${a.moderation === 'returned' ? html`<p>Returned by ${nameOf(a.moderated_by)}: <b>${a.moderation_note}</b></p>` : ''}
+    ${rights.teach && a.moderation !== 'pending' && a.moderation !== 'approved' ? html`<form method="post" action="${base}" class="inline"><input type="hidden" name="action" value="send"><button>Send marks for moderation</button></form>` : ''}
+    ${mods.includes(person.id) ? html`<form method="post" action="${base}" class="box"><label>Note for the lecturer (needed when returning)<textarea name="note" rows="2" maxlength="1000"></textarea></label>
+      <button name="action" value="approve">Approve marks</button> <button class="quiet" name="action" value="return">Return for changes</button></form>` : ''}
+    ${changes.length ? html`<details><summary>Mark changes (${changes.length}${changes.length === 20 ? '+' : ''})</summary><table><tr><th>When</th><th>Student</th><th>From</th><th>To</th><th>By</th></tr>
+      ${changes.map((c) => html`<tr><td class="small">${fmtWhen(c.changed_at, tzOf(account), { label: false })}</td><td>${c.student}</td><td>${fmt(c.old_score)}</td><td>${fmt(c.new_score)}</td><td>${c.by_name}</td></tr>`)}</table></details>` : ''}</div>`;
+}
+
 const questionsOf = async (ctx, aid) => (await ctx.env.DB.prepare('SELECT * FROM questions WHERE assessment_id = ? AND account_id = ? ORDER BY position, id').bind(aid, ctx.account.id).all()).results;
 
 export async function assessment(ctx, id) {
@@ -237,9 +320,10 @@ async function builder(ctx, a, rights) {
     <div class="cal-bar"><h1>${a.title}</h1><div class="nav">
       <a class="btn quiet" href="${base}/marks">Marks${a.mode === 'offline' ? '' : ' and answers'}</a>
       ${rights.teach ? html`<form class="inline" method="post"><input type="hidden" name="action" value="${a.published ? 'unpublish' : 'publish'}"><button class="${a.published ? 'quiet' : ''}">${a.published ? 'Unpublish' : 'Publish to students'}</button></form>
-      <form class="inline" method="post"><input type="hidden" name="action" value="${a.released ? 'unrelease' : 'release'}"><button class="quiet">${a.released ? 'Hide results' : 'Release results'}</button></form>` : ''}</div></div>
+      <form class="inline" method="post"><input type="hidden" name="action" value="${a.released ? 'unrelease' : 'release'}"><button class="quiet" ${!a.released && a.moderation !== 'approved' ? raw('title="Needs moderation first"') : ''}>${a.released ? 'Hide results' : 'Release results'}</button></form>` : ''}</div></div>
     <p class="muted">${KINDS[a.kind]} · ${a.code} · ${a.published ? 'Published' : 'Draft (students cannot see it)'} · ${a.released ? 'Results released' : 'Results not released'}</p>
     ${ro ? html`<div class="note">You are moderating this course: you can see everything but not change it.</div>` : ''}
+    ${await moderationPanel(ctx, a, rights)}
     <form class="box wide" method="post"><input type="hidden" name="action" value="settings"><fieldset ${ro ? 'disabled' : ''}>
       <div class="row"><label>Title<input name="title" value="${a.title}" required maxlength="120"></label><label>Type<select name="kind">${Object.entries(KINDS).map(([k, v]) => html`<option value="${k}" ${k === a.kind ? 'selected' : ''}>${v}</option>`)}</select></label></div>
       <label>How students do it<select name="mode">${Object.entries(MODES).map(([k, v]) => html`<option value="${k}" ${k === a.mode ? 'selected' : ''}>${v}</option>`)}</select></label>
@@ -277,7 +361,9 @@ async function builderPost(ctx, a) {
   switch (f.action) {
     case 'publish': await upd('published = 1'); return back('Published: registered students can now see it.');
     case 'unpublish': await upd('published = 0'); return back('Unpublished: students cannot see it.');
-    case 'release': await upd('released = 1'); return back('Results released: students can see their marks and feedback.');
+    case 'release':
+      if (a.moderation !== 'approved') return back(`Error: results can be released only after moderation. ${a.kind === 'exam' ? 'Send the marks to the Head of Department.' : 'Send the marks to another member of the course team.'}`);
+      await upd('released = 1'); return back('Results released: students can see their marks and feedback.');
     case 'unrelease': await upd('released = 0'); return back('Results hidden from students.');
     case 'settings': {
       const when = (v) => zonedToUtc(v, tzOf(ctx.account))?.toISOString() || null; // typed in the account's time zone
@@ -462,11 +548,13 @@ export async function marks(ctx, id) {
     need(rights.teach, 'Only the course’s lecturers can enter marks.');
     const fd = await request.formData();
     const now = nowIso();
-    const updates = [];
+    const updates = [], changes = [];
     const byMatric = new Map(list.map((s) => [norm(s.matric), s]));
     const setMark = (s, score, feedback) => {
       if (score !== '' && score !== null && !(Number(score) >= 0 && Number(score) <= a.max_score)) throw new HttpError(400, `${s.name}: the mark must be between 0 and ${a.max_score}.`);
       const v = score === '' || score === null ? null : Number(score);
+      const was = s.score === undefined ? null : s.score;
+      if (was !== v) changes.push(env.DB.prepare('INSERT INTO mark_changes (account_id, assessment_id, person_id, old_score, new_score, changed_by, changed_at) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(account.id, a.id, s.id, was, v, person.id, now));
       updates.push(env.DB.prepare(`INSERT INTO submissions (account_id, assessment_id, person_id, status, score, feedback, marked_by, marked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (assessment_id, person_id) DO UPDATE SET score = excluded.score, feedback = excluded.feedback, marked_by = excluded.marked_by, marked_at = excluded.marked_at,
         status = CASE WHEN excluded.score IS NULL THEN submissions.status ELSE 'marked' END`).bind(account.id, a.id, s.id, v === null ? 'submitted' : 'marked', v, feedback || null, person.id, now));
@@ -492,8 +580,11 @@ export async function marks(ctx, id) {
         }
       }
     } catch (e) { if (e instanceof HttpError) return back(`Error: ${e.message}`); throw e; }
-    if (updates.length) await env.DB.batch(updates);
-    return back(`${updates.length} mark${updates.length === 1 ? '' : 's'} saved.${unknown.length ? ` Not found: ${unknown.slice(0, 10).join(', ')}.` : ''}`);
+    // A mark changed after the moderator has seen it needs moderating again (and released results are hidden until then).
+    const reopen = changes.length && ['pending', 'approved'].includes(a.moderation);
+    if (reopen) changes.push(env.DB.prepare("UPDATE assessments SET moderation = 'none', released = 0, moderation_note = 'Marks changed after moderation.' WHERE id = ? AND account_id = ?").bind(a.id, account.id));
+    if (updates.length) await env.DB.batch([...updates, ...changes]);
+    return back(`${updates.length} mark${updates.length === 1 ? '' : 's'} saved.${reopen ? ' Marks changed after moderation, so send them for moderation again before releasing results.' : ''}${unknown.length ? ` Not found: ${unknown.slice(0, 10).join(', ')}.` : ''}`);
   }
   const qs = a.mode === 'online' ? await questionsOf(ctx, a.id) : [];
   const done = list.filter((s) => s.score !== null && s.score !== undefined);

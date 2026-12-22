@@ -60,3 +60,6 @@ CREATE TABLE IF NOT EXISTS notifications (
   read_at TEXT
 );
 CREATE INDEX IF NOT EXISTS notifications_person ON notifications (person_id, read_at, created_at);
+
+-- Results already released before moderation existed count as approved, so students keep seeing them.
+UPDATE assessments SET moderation = 'approved' WHERE released = 1;
