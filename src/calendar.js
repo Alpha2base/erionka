@@ -1,13 +1,15 @@
-// Calendar: month, week and day views of events, semester dates and timetabled classes.
+// Calendar: month, week and day views (and four more in calview.js) of events, semester dates and timetabled classes.
 // Weekly classes are laid out on every matching day of the lecture period, except holidays and closures.
 
 import { html, raw, form, redirect, nowIso, isIsoDate, fmtDate, fmtTime, HttpError, parseLevel, levelInput, LEVEL_ERROR } from './util.js';
 import { page } from './layout.js';
 import { tzOf, localNow } from './tz.js';
 import { slotsFor, studentRecord, myCourseIds } from './data.js';
+import { timetableView, agendaView, roomsView, semesterView } from './calview.js';
 
 const need = (ok, msg = 'You do not have access to this page.') => { if (!ok) throw new HttpError(403, msg); };
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const VIEWS = { month: 'Month', week: 'Week', day: 'Day', timetable: 'Timetable', agenda: 'Agenda', rooms: 'Rooms', semester: 'Semester' };
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const KEY_DATES = [['lectures_start', 'Lectures start'], ['lectures_end', 'Lectures end'], ['exams_start', 'Exams start'], ['exams_end', 'Exams end'], ['results_due', 'Results due']];
 
@@ -74,7 +76,7 @@ export async function calendarItems(ctx, from, to) {
 }
 
 // Classes that overlap sit side by side: each gets a lane, and the number of lanes in its overlapping group.
-function lanes(classes) {
+export function lanes(classes) {
   const sorted = [...classes].sort((a, b) => a.start_min - b.start_min || a.end_min - b.end_min);
   const out = [];
   let group = [], ends = [], groupEnd = -1;
@@ -96,21 +98,35 @@ export async function calendar(ctx) {
   need(access.member);
   if (request.method === 'POST') return addEvent(ctx);
   const today = localNow(tzOf(ctx.account)).date;
-  const view = ['month', 'week', 'day'].includes(url.searchParams.get('view')) ? url.searchParams.get('view') : 'month';
+  const view = Object.hasOwn(VIEWS, url.searchParams.get('view') || '') ? url.searchParams.get('view') : 'month';
   const date = isIsoDate(url.searchParams.get('date')) ? url.searchParams.get('date') : today;
   const level = url.searchParams.get('level') || '';
   const base = `/a/${account.slug}/calendar`;
   const link = (v, d) => `${base}?view=${v}&date=${d}${level ? `&level=${level}` : ''}`;
 
-  let from, to, title, prev, next, body;
+  let from, to, title, prev, next, body, sem = null;
   if (view === 'month') {
     const first = monthStart(date);
     from = mondayOf(first); to = addDays(mondayOf(addDays(addMonths(first, 1), -1)), 6);
     title = `${MONTHS[Number(first.slice(5, 7)) - 1]} ${first.slice(0, 4)}`;
     prev = addMonths(first, -1); next = addMonths(first, 1);
-  } else if (view === 'week') {
+  } else if (view === 'semester') {
+    // The semester this date falls in, or the nearest one; the arrows move between semesters.
+    const { results: sems } = await env.DB.prepare('SELECT * FROM semesters WHERE account_id = ? ORDER BY lectures_start').bind(account.id).all();
+    const away = (s) => (date < s.lectures_start ? toDate(s.lectures_start) - toDate(date) : date > s.results_due ? toDate(date) - toDate(s.results_due) : 0);
+    const i = sems.reduce((best, s, k) => (best < 0 || away(s) < away(sems[best]) ? k : best), -1);
+    sem = sems[i] || null;
+    from = mondayOf(sem ? sem.lectures_start : date);
+    to = addDays(mondayOf(sem && sem.results_due < addDays(from, 300) ? sem.results_due : addDays(from, sem ? 300 : 0)), 6);   // a mistyped year must not draw years of weeks
+    title = sem ? `${sem.session_label} ${sem.name}` : 'Semester';
+    prev = sems[i - 1]?.lectures_start; next = sems[i + 1]?.lectures_start;
+  } else if (view === 'agenda') {
+    from = date; to = addDays(date, 13);
+    title = `${fmtDate(from)} to ${fmtDate(to)}`;
+    prev = addDays(date, -14); next = addDays(date, 14);
+  } else if (['week', 'timetable', 'rooms'].includes(view)) {
     from = mondayOf(date); to = addDays(from, 6);
-    title = `Week of ${fmtDate(from)}`;
+    title = view === 'timetable' ? html`${account.kind === 'department' ? 'Departmental timetable' : 'Timetable'} <small class="muted">week of ${fmtDate(from)}</small>` : view === 'rooms' ? `Rooms, week of ${fmtDate(from)}` : `Week of ${fmtDate(from)}`;
     prev = addDays(from, -7); next = addDays(from, 7);
   } else {
     from = to = date; title = longDate(date);
@@ -122,7 +138,15 @@ export async function calendar(ctx) {
   const cls = (s, full) => html`<a class="cl" href="/a/${account.slug}/courses/${s.course_id}" style="--h:${(s.level / 100) * 67 % 360}">
     <b>${fmtTime(s.start_min)}–${fmtTime(s.end_min)}</b> ${s.code}${full ? html`<span>${s.title}</span><span>${s.venue}${s.lecturer ? ` · ${s.lecturer}` : ''}</span>` : ''}</a>`;
 
-  if (view === 'month') {
+  const shared = { get, from, to, today, link, chip, cls, sem, base: `/a/${account.slug}` };
+  if (view === 'timetable') body = timetableView(shared);
+  else if (view === 'agenda') body = agendaView(shared);
+  else if (view === 'rooms') {
+    // Every room for whoever sees every class; with a level picked, a room without its classes is not a free room.
+    const all = (access.manage || access.overseer || access.owner) && !level;
+    body = roomsView({ ...shared, venues: all ? (await env.DB.prepare('SELECT id, name, capacity FROM venues WHERE account_id = ? ORDER BY name').bind(account.id).all()).results : [] });
+  } else if (view === 'semester') body = sem ? semesterView(shared) : html`<p class="muted">No semester dates have been set yet.</p>`;
+  else if (view === 'month') {
     const month = date.slice(0, 7);
     const days = [];
     for (let d = from; d <= to; d = addDays(d, 1)) days.push(d);
@@ -151,10 +175,10 @@ export async function calendar(ctx) {
   const { results: courses } = await env.DB.prepare('SELECT id, code, level FROM courses WHERE account_id = ? AND (? OR lecturer_id = ? OR id IN (SELECT course_id FROM course_staff WHERE person_id = ? AND role = ?)) ORDER BY code')
     .bind(account.id, access.manage ? 1 : 0, person.id, person.id, 'lecturer').all();
   const canAdd = access.manage || courses.length > 0;
-  return page({ title: 'Calendar', person, account, access, active: '/calendar', flash: url.searchParams.get('msg') || '', body: html`
+  return page({ wide: ['timetable', 'rooms', 'semester'].includes(view), title: 'Calendar', person, account, access, active: '/calendar', flash: url.searchParams.get('msg') || '', body: html`
     <div class="cal-bar"><h1>${title}</h1>
-      <div class="seg" role="tablist">${['month', 'week', 'day'].map((v) => html`<a role="tab" aria-selected="${String(v === view)}" class="${v === view ? 'on' : ''}" href="${link(v, date)}">${v[0].toUpperCase() + v.slice(1)}</a>`)}</div>
-      <div class="nav"><a class="btn quiet" href="${link(view, prev)}" aria-label="Previous">‹</a><a class="btn quiet" href="${link(view, today)}">Today</a><a class="btn quiet" href="${link(view, next)}" aria-label="Next">›</a></div></div>
+      <div class="seg" role="tablist">${Object.entries(VIEWS).map(([v, label]) => html`<a role="tab" aria-selected="${String(v === view)}" class="${v === view ? 'on' : ''}" href="${link(v, date)}">${label}</a>`)}</div>
+      <div class="nav">${prev ? html`<a class="btn quiet" href="${link(view, prev)}" aria-label="Previous">‹</a>` : ''}<a class="btn quiet" href="${link(view, today)}">Today</a>${next ? html`<a class="btn quiet" href="${link(view, next)}" aria-label="Next">›</a>` : ''}</div></div>
     ${access.manage ? html`<p class="muted lv">Classes for level: <a href="?view=${view}&date=${date}" class="${level ? '' : 'on'}">all</a>${[...new Set(courses.map((c) => c.level))].sort((a, b) => a - b).map((l) => html` · <a href="?view=${view}&date=${date}&level=${l}" class="${String(l) === level ? 'on' : ''}">${l}</a>`)}</p>` : ''}
     ${body}
     ${upcoming.length ? html`<h2>Coming up</h2><ul class="upcoming">${upcoming.map((e) => html`<li><span class="when">${fmtDate(e.start_date)}${e.end_date !== e.start_date ? html` – ${fmtDate(e.end_date)}` : ''}</span> ${chip({ title: e.title, kind: e.is_closure ? 'closure' : e.visibility === 'course' ? 'course' : 'event', note: e.course_code || '' })} <span class="muted">${who(e)}</span></li>`)}</ul>` : ''}

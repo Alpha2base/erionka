@@ -136,7 +136,7 @@ export const HANDBOOK = [
     steps: [
       ['Add a semester (HOD, administrator, exam officer, coordinator)', 'Semester dates › type the session (2026/2027) and semester (First semester), then lectures start and end, exams start and end, and results due. Save semester.'],
       ['Set course registration', 'In the same form, under Course registration: the date registration opens and closes (both optional), and the fewest and most units a student may register (15 and 24 unless you change them). Registration must close by the end of lectures.'],
-      ['Open the calendar', 'Calendar shows Month, Week and Day views. Weekly classes are filled in across the lecture period, with one-off classes, semester dates and events.'],
+      ['Open the calendar', 'Calendar opens on Month. The buttons at the top switch to Week, Day, Timetable (days down the side, hours from 6:00 a.m. to 8:00 p.m. across), Agenda (the next two weeks as a list), Rooms (what is in each room each day) and Semester (every week at a glance). Weekly classes are filled in across the lecture period, with one-off classes, semester dates and events.'],
       ['Filter by level', 'Pick a level to see only that level’s classes.'],
       ['Add an event', 'Add an event › title, start and optional end date, and who sees it: everyone, staff only, one level, or one course. Lecturers can add events for their own course.'],
       ['Mark holidays and closures', 'HODs and administrators tick “Holiday or closure”: classes and attendance counting pause on those days.'],
