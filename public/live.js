@@ -1,5 +1,5 @@
 // Erionka live check-in: draws a circular, rotating QR code that changes every 10 seconds,
-// set inside a moving fingerprint: ridges flow round the code but never cross its quiet zone, so it still scans.
+// (or one that stays the same, if the lecturer chose that), set inside a moving fingerprint: ridges flow round the code but never cross its quiet zone, so it still scans.
 // The codes are computed here from the meeting secret, so the screen keeps working on a weak connection.
 (function () {
   'use strict';
@@ -143,9 +143,9 @@
   var lastW = -1, busy = false;
   function tick() {
     var t = now();
-    var w = Math.floor(t / WINDOW);
+    var w = D.fixed ? 0 : Math.floor(t / WINDOW);
     var frac = (t % WINDOW) / WINDOW;
-    if (timer) timer.style.strokeDashoffset = String(TIMER_LEN * frac);
+    if (timer) timer.style.strokeDashoffset = D.fixed ? '0' : String(TIMER_LEN * frac);
     var left = Math.max(0, closes - t);
     var leftEl = document.getElementById('left');
     if (leftEl) leftEl.textContent = left > 0 ? 'Closes in ' + Math.floor(left / 60000) + ':' + ('0' + Math.floor((left % 60000) / 1000)).slice(-2) : '';

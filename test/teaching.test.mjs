@@ -170,7 +170,7 @@ test('materials: embeds are limited to known sites', async () => {
   assert.match(msg(bad), /cannot be embedded/);
   const ok = await req(`${S}/courses/9203/materials`, { method: 'POST', as: 'lecturer', form: { action: 'add', kind: 'embed', title: 'Lecture video', url: 'https://youtu.be/dQw4w9WgXcQ' } });
   assert.equal(msg(ok), 'Material added.');
-  assert.match((await req(`${S}/courses/9203`, { as: 'lecturer' })).text, /youtube-nocookie\.com\/embed\/dQw4w9WgXcQ/);
+  assert.match((await req(`${S}/courses/9203?tab=materials`, { as: 'lecturer' })).text, /youtube-nocookie\.com\/embed\/dQw4w9WgXcQ/);
 });
 
 test('embedUrl and automatic marking rules', () => {

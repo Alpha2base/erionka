@@ -12,7 +12,7 @@ This is the pilot (build-order modules 1 to 3):
 | --- | --- |
 | Foundation | Open accounts (university, faculty, department), join codes, roles scoped to one account, Google sign-in, owner console with verification, 50-student cap for unverified accounts |
 | Calendar | Semester dates chosen by date, events with audiences (everyone, staff, one level, one course), holidays and closures |
-| Courses and attendance | Courses and lecturers, student course registration, weekly timetable with venue, lecturer and level clash checks, rotating circular QR check-in (changes every 10 s, Gmail sign-up on first scan, remembered phone after, new phone needs the lecturer), typed-code fallback, offline check-in, attendance rates against 75% |
+| Courses and attendance | Courses and lecturers, student course registration, weekly timetable with venue, lecturer and level clash checks, rotating circular QR check-in (changes every 10 s, or a fixed code if the lecturer prefers, Gmail sign-up on first scan, remembered phone after, new phone needs the lecturer), typed-code fallback, offline check-in, attendance rates against 75% |
 
 Since the pilot: assessments with moderation before results are released (exams by the HOD, other work by another tutor on the course), a time zone per account set from its country, each account's own privacy notice, a notification inbox with free WhatsApp or email hand-off, and lecturer review of students who joined a course by scanning in class. Course registration windows with fewest and most units per semester, C/E/O types that differ by programme, CGPA and transcripts across semesters (class of degree, carry-overs), and import of students, courses and marks from Excel or CSV.
 
@@ -28,7 +28,7 @@ The lecturer presses **Open check-in** on a course. The projector shows a circul
 
 ## Try it
 
-With `DEMO_MODE = "1"` (the pilot default), open `/demo` and sign in as the HOD, the administrator, a lecturer or a student of a made-up Computer Science department. Demo people use the reserved `.invalid` email domain and cannot be real accounts. Set `DEMO_MODE = "0"` before any real department's data is added.
+With `DEMO_MODE = "owner"` (the default) only the site owner (`OWNER_EMAILS`) can open `/demo`; with `"1"` anyone can, which suits a local copy (`npx wrangler dev --var DEMO_MODE:1`). Open it and sign in as the HOD, the administrator, a lecturer or a student of a made-up Computer Science department. Demo people use the reserved `.invalid` email domain and cannot be real accounts. Set `DEMO_MODE = "0"` to switch it off.
 
 ## How it runs
 

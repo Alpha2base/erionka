@@ -1,7 +1,7 @@
 // Calendar: month, week and day views of events, semester dates and timetabled classes.
 // Weekly classes are laid out on every matching day of the lecture period, except holidays and closures.
 
-import { html, form, redirect, nowIso, isIsoDate, fmtDate, fmtTime, HttpError, parseLevel, levelInput, LEVEL_ERROR } from './util.js';
+import { html, raw, form, redirect, nowIso, isIsoDate, fmtDate, fmtTime, HttpError, parseLevel, levelInput, LEVEL_ERROR } from './util.js';
 import { page } from './layout.js';
 import { tzOf, localNow } from './tz.js';
 import { slotsFor, studentRecord, myCourseIds } from './data.js';
@@ -126,8 +126,8 @@ export async function calendar(ctx) {
     const month = date.slice(0, 7);
     const days = [];
     for (let d = from; d <= to; d = addDays(d, 1)) days.push(d);
-    body = html`<div class="month" role="grid">${WEEKDAYS.map((w) => html`<div class="wd" role="columnheader">${w}</div>`)}
-      ${days.map((d) => { const it = get(d); const out = d.slice(0, 7) !== month; return html`<a role="gridcell" class="cell${out ? ' out' : ''}${d === today ? ' today' : ''}" href="${link('day', d)}">
+    body = html`<div class="month">${WEEKDAYS.map((w) => html`<div class="wd">${w}</div>`)}
+      ${days.map((d) => { const it = get(d); const out = d.slice(0, 7) !== month; return html`<a class="cell${out ? ' out' : ''}${d === today ? ' today' : ''}" ${d === today ? raw('aria-current="date"') : ''} href="${link('day', d)}">
         <span class="n">${Number(d.slice(8))}</span>${it.allDay.slice(0, 3).map(chip)}${it.allDay.length > 3 ? html`<span class="more">+${it.allDay.length - 3} more</span>` : ''}
         ${it.classes.length ? html`<span class="cnt">${it.classes.length} class${it.classes.length === 1 ? '' : 'es'}</span>` : ''}</a>`; })}</div>`;
   } else if (view === 'week') {

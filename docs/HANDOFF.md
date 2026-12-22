@@ -29,7 +29,7 @@ Paste this into a new Claude Code session, with the `Alpha2base/erionka` reposit
 | `src/calendar.js` | Month, week and day calendar: weekly classes expanded over the lecture period, one-off classes, semester dates and events |
 | `src/teaching.js` | Course materials (links, Drive files, embeds from an allowlist that matches the CSP `frame-src`), assessments (quiz, CA, assignment, exam), question builder, timed answering, automatic marking, mark sheet with paste |
 | `src/reports.js` | Analytics with tabs (overview, students, attendance, assessments), filters kept across tabs, CSV export; student "My progress" (released results, GPA, attendance), staff analytics, student attendance page, staff directory (contact details for staff only), phone number |
-| `src/demo.js` | Sample department (DEMO_MODE=1); `/auth/demo` accepts `next`, and `as=newstudent` creates a fresh person |
+| `src/demo.js` | Sample department. `DEMO_MODE`: `owner` (live: only `OWNER_EMAILS`, checked by `demoAllowed` in auth.js), `1` (everyone: tests, local copies), anything else off; `/auth/demo` accepts `next`, and `as=newstudent` creates a fresh person |
 | `src/tz.js` | Country → time zone (`COUNTRIES`), and converting between UTC (stored) and the account's local time (`localNow`, `toLocalInput`, `fromLocalInput`, `tzShort`). Every time shown or typed in an account uses `tzOf(account)` |
 | `src/notify.js` | In-app notifications (`notify`, `notifyMany`, the inbox at `/a/<slug>/notifications`), and free WhatsApp (wa.me) or email links that follow each person's choice (`reachLinks`) |
 | `src/settings.js` | Account settings (country, time zone, privacy notice) at `/a/<slug>/settings`; public notices at `/privacy` (owner edits it on `/owner`) and `/privacy/<slug>`; profile and notification choice (`/me/settings`); "New in class" review of students who joined a course by scanning (`/a/<slug>/joiners`) |
@@ -38,10 +38,11 @@ Paste this into a new Claude Code session, with the `Alpha2base/erionka` reposit
 | `src/sheets.js` | Reading uploads without libraries: CSV (separator guessed) and .xlsx (unzipped with `DecompressionStream`), `rowsFromForm` (file or pasted text, 5 MB, 2000 rows), `mapColumns` (finds the headings row, accepts aliases) |
 | `src/site.js`, `src/privacy-draft.js` | Owner sign-in page (`/owner/login`), site details the owner edits (one JSON row, `site_details`, in settings), and the suggested platform privacy policy. Update the policy text when the code starts keeping something new |
 | `src/import.js` | Bulk import of students and courses (`/a/<slug>/import`, HOD/admin): templates, "Check only" (saves nothing, lists problem lines), then Import. Marks import is on each assessment's mark sheet (file or paste) |
-| `migrations/` | `0009_passkeys.sql` (passkeys, phone_requests, checkin_nonces, checkins.passkey_id, accounts.passkey_mode, meetings.code_ok, courses.code_until/code_small), `0008_registration_records.sql` (semesters.reg_opens/reg_closes/min_units/max_units, course_programmes: C/E/O per programme), `0007_settings_moderation.sql` (accounts.country/timezone/privacy_notice, assessments.moderation*, people.notify_via/whatsapp, registrations.review/joined_at, notifications table), `0001_init.sql`, `0002_qr_devices.sql` (meetings.mode/secret, checkins.device, devices table), `0005_attendance_categories.sql` (checkins.method and marked_by, courses.category C/E/O), `0004_course_coordinator.sql` (roles table rebuilt to allow `course_coordinator`), `0003_teaching.sql` (course_staff, slot lecturer/date/seats, materials, assessments, questions, submissions, people.phone) | `0006_join_roles.sql` rebuilds join_requests so people can ask to join as student, lecturer, HOD or administrator (with approved_by). Lecturers approve students, HOD or admin approve lecturers, only an admin approves a new HOD or admin. Levels are typed (100 to 1000, in hundreds; `parseLevel` in util.js).
+| `migrations/` | `0010_fixed_qr.sql` (meetings.qr_static), `0009_passkeys.sql` (passkeys, phone_requests, checkin_nonces, checkins.passkey_id, accounts.passkey_mode, meetings.code_ok, courses.code_until/code_small), `0008_registration_records.sql` (semesters.reg_opens/reg_closes/min_units/max_units, course_programmes: C/E/O per programme), `0007_settings_moderation.sql` (accounts.country/timezone/privacy_notice, assessments.moderation*, people.notify_via/whatsapp, registrations.review/joined_at, notifications table), `0001_init.sql`, `0002_qr_devices.sql` (meetings.mode/secret, checkins.device, devices table), `0005_attendance_categories.sql` (checkins.method and marked_by, courses.category C/E/O), `0004_course_coordinator.sql` (roles table rebuilt to allow `course_coordinator`), `0003_teaching.sql` (course_staff, slot lecturer/date/seats, materials, assessments, questions, submissions, people.phone) | `0006_join_roles.sql` rebuilds join_requests so people can ask to join as student, lecturer, HOD or administrator (with approved_by). Lecturers approve students, HOD or admin approve lecturers, only an admin approves a new HOD or admin. Levels are typed (100 to 1000, in hundreds; `parseLevel` in util.js).
 
 ## How QR check-in works
 
+- **Fixed code:** when the lecturer chooses it (`meetings.qr_static = 1`), the only accepted window is 0, valid until check-in closes. Window 0 is refused for changing codes.
 - **Token:** `/q/<meeting>.<window>.<sig>`, where `window = floor(ms / 10000)` and `sig` is the first 16 hex characters of `HMAC-SHA256(meeting.secret, "<meeting>.<window>")`. The server accepts windows from current−2 to current+1. The projector page computes tokens in the browser (WebCrypto, using the server clock offset), so it keeps working on a weak connection.
 - **Scan:** it sets `erionka_pending` (signed, 10 minutes, Path=/q), then goes to `/q/done`.
   - Not signed in: Google sign-in with `next=/q/done`.
@@ -58,6 +59,12 @@ Paste this into a new Claude Code session, with the `Alpha2base/erionka` reposit
   - fingerprint ridges: very pale behind the code (alpha .12), light outside the clear band (`#d8dbfa`–`#f5dcef`). Darker ridges broke decoding in tests.
   - no highlight over the code
   - `roundRect(..., true)` keeps the current path; without it the clip around the code inverts
+
+## Page rules
+
+- Public pages pass `description` to `page()` for search results and link previews; `public/og.jpg` is the preview picture and `index.js` adds the site's address.
+- Course pages use `?tab=attendance|assessments|materials|students`, and each tab runs only its own queries. Forms return to the tab they came from.
+- Text colours meet WCAG AA contrast in light and dark. For coloured text use `color-mix(in srgb, <colour> 60%, var(--ink))`.
 
 ## Known gaps (good next jobs, in order)
 

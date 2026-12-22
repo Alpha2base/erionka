@@ -54,6 +54,12 @@ export async function myCourseIds(env, accountId, personId) {
   };
 }
 
+// SQL condition: student `s` (a row of students) is on a course that a person teaches this semester (or a later one).
+// Binds: today's date, the person, the person.
+export const TAUGHT_BY = `EXISTS (SELECT 1 FROM registrations rg JOIN courses co ON co.id = rg.course_id LEFT JOIN semesters se ON se.id = co.semester_id
+  WHERE rg.account_id = s.account_id AND rg.person_id = s.person_id AND (se.id IS NULL OR se.results_due >= ?)
+    AND (co.lecturer_id = ? OR EXISTS (SELECT 1 FROM course_staff cs WHERE cs.course_id = co.id AND cs.person_id = ? AND cs.role = 'lecturer')))`;
+
 // ---------------------------------------------------------------- grades
 
 // The usual Nigerian five-point scale.

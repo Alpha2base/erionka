@@ -40,11 +40,11 @@ export async function ownerConsole(ctx) {
   const verified = results.filter((a) => a.verified).length;
   const students = results.reduce((n, a) => n + a.students, 0);
   return page({ title: 'Owner console', person, flash: url.searchParams.get('msg') || '', body: html`<h1>Owner console</h1>
-    <p><a class="btn quiet small" href="#access">Who has access</a> <a class="btn quiet small" href="#site">Site details</a> <a class="btn quiet small" href="#privacy">Privacy policy</a></p>
+    <p><a class="btn quiet small" href="#access">Who has access</a> <a class="btn quiet small" href="#site">Site details</a> <a class="btn quiet small" href="#privacy">Privacy policy</a>${ctx.demo ? html` <a class="btn quiet small" href="/demo">Open the demo</a>` : ''}</p>
     <div class="cards"><div class="card"><div class="k">Accounts</div><div class="v">${results.length}</div></div>
       <div class="card"><div class="k">Awaiting verification</div><div class="v">${results.length - verified}</div></div>
       <div class="card"><div class="k">Students on platform</div><div class="v">${students}</div></div></div>
-    <table><tr><th>Account</th><th>Kind</th><th>Contact</th><th>Students</th><th>Opened</th><th></th></tr>
+    <table><tr><th>Account</th><th>Kind</th><th>Contact</th><th>Students</th><th>Opened</th><th><span class="vh">Actions</span></th></tr>
     ${results.map((a) => html`<tr><td><a href="/a/${a.slug}">${a.name}</a>${a.institution && a.institution !== a.name ? html` <span class="muted">· ${a.institution}</span>` : ''}${a.demo ? html` <span class="tag">demo</span>` : ''}${a.email_domain ? html`<div class="muted">@${a.email_domain}</div>` : ''}</td>
       <td>${a.kind}</td><td class="muted">${a.contact || ''}</td><td>${a.students} / ${a.student_cap}</td><td>${fmtDate(a.created_at.slice(0, 10))}</td>
       <td><form class="inline" method="post"><input type="hidden" name="account_id" value="${a.id}">${a.verified

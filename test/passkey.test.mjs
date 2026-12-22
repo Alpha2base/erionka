@@ -161,7 +161,7 @@ test('phone change: ask, approve, wait 7 days, then the old phone stops and a ne
   const sign = () => t.phone.checkin({ kind: 'code', value: m.code, person: ME });
   assert.equal((await t.send(t.student, sign())).ok, true, 'the old phone works until a decision');
   await t.env.DB.prepare('DELETE FROM checkins WHERE meeting_id = ?').bind(m.id).run();
-  assert.equal((await t.lecturer.req(`${S}/phones`)).status, 403);
+  assert.equal((await t.student.req(`${S}/phones`)).status, 403);
   assert.match((await t.hod.req(`${S}/phones`)).text, /Phones secured<\/div><div class="v">1<[\s\S]*Bought a new phone/);
   assert.match(msg(await t.hod.req(`${S}/phones`, { method: 'POST', form: { action: 'approve', person: ME } })), /Approved/);
   assert.match((await t.send(t.student, sign())).error, /waiting until/);

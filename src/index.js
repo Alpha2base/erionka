@@ -3,7 +3,7 @@
 import { takeAttendance, register, codeSettings, meetingCode } from './attendance.js';
 import { html, text, redirect, HttpError } from './util.js';
 import { page } from './layout.js';
-import { currentPerson, isOwner, startGoogle, finishGoogle, clearCookie } from './auth.js';
+import { currentPerson, isOwner, startGoogle, finishGoogle, clearCookie, demoAllowed, isDemoPerson, DEMO_COOKIE } from './auth.js';
 import { accessFor } from './roles.js';
 import { getAccountBySlug } from './data.js';
 import { landing, login, me, openAccount, join, checkin, checkinApi, checkinOffline } from './home.js';
@@ -61,7 +61,10 @@ async function route(request, env) {
   let person = await currentPerson(request, env);
   // A remembered phone signs its student in on the check-in pages only.
   if (!person && (path.startsWith('/q/') || path === '/checkin' || path === '/api/checkin')) person = await personFromDevice(env, request);
-  const ctx = { request, env, url, person };
+  // The demo and its people are for the owner alone (or everyone, on a copy with DEMO_MODE = "1").
+  const demo = await demoAllowed(env, request, person);
+  if (isDemoPerson(person) && !demo) person = null;
+  const ctx = { request, env, url, person, demo };
 
   const q = /^\/q\/([0-9a-f.]+)$/.exec(path);
   if (path === '/checkin/offline') return checkinOffline();
@@ -75,7 +78,11 @@ async function route(request, env) {
   if (path === '/auth/callback') return finishGoogle(request, env);
   if (path === '/auth/demo' && method === 'POST') return demoSignIn(ctx);
   if (path === '/demo') return demoPage(ctx);
-  if (path === '/logout' && method === 'POST') return redirect('/', 303, { 'set-cookie': clearCookie(request) });
+  if (path === '/logout' && method === 'POST') {
+    const out = redirect('/', 303, { 'set-cookie': clearCookie(request) });
+    out.headers.append('set-cookie', clearCookie(request, DEMO_COOKIE));
+    return out;
+  }
   if (path === '/privacy') return privacyPage(ctx);
   const pv = /^\/privacy\/([a-z0-9-]+)$/.exec(path);
   if (pv) return privacyPage(ctx, pv[1]);
@@ -100,7 +107,7 @@ async function route(request, env) {
   if (m) {
     if (!person) return redirect(`/login?next=${encodeURIComponent(path)}`);
     const account = await getAccountBySlug(env, m[1]);
-    if (!account) throw new HttpError(404, 'No account at this address.');
+    if (!account || (account.demo && !demo)) throw new HttpError(404, 'No account at this address.');
     const access = await accessFor(env, person, account, { owner: isOwner(env, person) });
     const actx = { ...ctx, account, access };
     const rest = m[2] || '';
@@ -148,14 +155,15 @@ export default {
     } catch (e) {
       const status = e instanceof HttpError ? e.status : 500;
       if (status === 500) console.error(e);
-      const person = await currentPerson(request, env).catch(() => null);
+      let person = await currentPerson(request, env).catch(() => null);
+      if (isDemoPerson(person) && !(await demoAllowed(env, request, person).catch(() => false))) person = null;
       res = page({ title: status === 404 ? 'Not found' : 'Problem', person, body: html`<h1>${status === 404 ? 'Not found' : 'Sorry'}</h1><p>${status === 500 ? 'Something went wrong. Please try again.' : e.message}</p><p><a href="/">Home</a></p>` });
       res = new Response(res.body, { status, headers: res.headers });
     }
-    // The chosen colour theme is set on <html> here, so every page arrives in it.
+    // The chosen colour theme is set on <html> here, so every page arrives in it. Link previews need the picture's full address.
     const attrs = themeAttrs(request);
     let body = res.body;
-    if (attrs && (res.headers.get('content-type') || '').startsWith('text/html')) body = (await res.text()).replace('<html lang="en">', `<html lang="en"${attrs}>`);
+    if ((res.headers.get('content-type') || '').startsWith('text/html')) body = (await res.text()).replace('<html lang="en">', () => `<html lang="en"${attrs || ''}>`).replace('content="/og.jpg"', `content="${new URL(request.url).origin}/og.jpg"`);
     const out = new Response(body, res);
     for (const [k, v] of Object.entries(SECURITY_HEADERS)) if (!out.headers.has(k)) out.headers.set(k, v);
     return out;

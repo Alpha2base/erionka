@@ -65,8 +65,7 @@ const safeUrl = (u) => { try { const x = new URL(u); return x.protocol === 'http
 export async function materialsSection(ctx, course, rights) {
   const { env, account } = ctx;
   const { results } = await env.DB.prepare('SELECT m.*, p.name AS by FROM materials m LEFT JOIN people p ON p.id = m.created_by WHERE m.account_id = ? AND m.course_id = ? ORDER BY m.created_at DESC').bind(account.id, course.id).all();
-  return html`<h2>Materials</h2>
-    ${results.length ? html`<div class="materials">${results.map((m) => html`<div class="card mat">
+  return html`    ${results.length ? html`<div class="materials">${results.map((m) => html`<div class="card mat">
       <div class="mat-head"><span class="tag">${m.kind === 'file' ? 'File' : m.kind === 'embed' ? 'Embedded' : 'Link'}</span> <b>${m.title}</b>
         ${rights.teach ? html`<form class="inline" method="post" action="/a/${account.slug}/courses/${course.id}/materials"><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="${m.id}"><button class="quiet small">Remove</button></form>` : ''}</div>
       ${m.note ? html`<p class="muted">${m.note}</p>` : ''}
@@ -87,7 +86,7 @@ export async function materialsPost(ctx, courseId) {
   const rights = await courseRights(ctx, course);
   need(rights.teach, 'Only the course’s lecturers can change its materials.');
   const f = await form(request);
-  const back = (msg) => go(ctx, `/courses/${course.id}`, msg);
+  const back = (msg) => go(ctx, `/courses/${course.id}?tab=materials`, msg);
   if (f.action === 'delete') {
     await env.DB.prepare('DELETE FROM materials WHERE id = ? AND course_id = ? AND account_id = ?').bind(Number(f.id), course.id, account.id).run();
     return back('Material removed.');

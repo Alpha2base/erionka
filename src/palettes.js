@@ -32,7 +32,7 @@ export const DEFAULT_BACKGROUND = 'auto';
 
 const rgba = (hex, a) => `rgba(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(',')},${a})`;
 const DARK_SHADOW = '--shadow:0 1px 0 rgba(255,255,255,.06) inset,0 12px 30px -12px rgba(0,0,0,.6);--lift:0 1px 0 rgba(255,255,255,.08) inset,0 26px 60px -20px rgba(0,0,0,.75),0 0 0 1px rgba(124,140,255,.25);--line:rgba(255,255,255,.1);--good:#3ddc97;--bad:#ff6b7d;--warn:#f5b84a';
-const LIGHT_SHADOW = '--shadow:0 1px 0 rgba(255,255,255,.9) inset,0 10px 30px -12px rgba(16,26,43,.25),0 2px 6px -2px rgba(16,26,43,.08);--lift:0 1px 0 rgba(255,255,255,.9) inset,0 24px 50px -18px rgba(40,50,120,.4),0 6px 14px -6px rgba(16,26,43,.15);--line:rgba(16,26,43,.1);--good:#14915a;--bad:#d92d3a;--warn:#9a6700';
+const LIGHT_SHADOW = '--shadow:0 1px 0 rgba(255,255,255,.9) inset,0 10px 30px -12px rgba(16,26,43,.25),0 2px 6px -2px rgba(16,26,43,.08);--lift:0 1px 0 rgba(255,255,255,.9) inset,0 24px 50px -18px rgba(40,50,120,.4),0 6px 14px -6px rgba(16,26,43,.15);--line:rgba(16,26,43,.1);--good:#0f7a4b;--bad:#d92d3a;--warn:#9a6700';
 
 // Accent colours follow the background chosen (light or dark), or the device when the background is "auto".
 const accentVars = (p, dark) => (dark ? `--accent:${p.da};--accent2:${p.db};--glow:${rgba(p.da, 0.4)}` : `--accent:${p.a};--accent2:${p.b};--glow:${rgba(p.a, 0.35)}`);

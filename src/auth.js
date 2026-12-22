@@ -114,6 +114,26 @@ export function isOwner(env, person) {
   return owners.includes(person.email.toLowerCase());
 }
 
+// ---- Who may use the demo. DEMO_MODE "owner": only the platform owner; "1": everyone (local copies and tests); else nobody.
+// Trying a demo person replaces the owner's session, so a signed cookie remembers which owner opened the demo.
+export const DEMO_DOMAIN = 'demo.erionka.invalid';
+export const DEMO_COOKIE = 'erionka_demo';
+export const isDemoPerson = (p) => Boolean(p?.email?.endsWith('@' + DEMO_DOMAIN));
+export const demoCookie = (request, value) => `${DEMO_COOKIE}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}${secureFlag(request)}`;
+
+// The owner behind this browser: signed in as themselves, or as a demo person they opened. Null for anyone else.
+export async function ownerBehind(env, request, person) {
+  if (isOwner(env, person)) return person;
+  const pass = await readValue(env, getCookie(request, DEMO_COOKIE));
+  if (!pass?.owner) return null;
+  const p = await env.DB.prepare('SELECT id, email, name FROM people WHERE id = ?').bind(pass.owner).first();
+  return isOwner(env, p) ? p : null;
+}
+export async function demoAllowed(env, request, person) {
+  if (env.DEMO_MODE === '1') return true;
+  return env.DEMO_MODE === 'owner' && Boolean(await ownerBehind(env, request, person));
+}
+
 export async function upsertPerson(env, { email, name, picture }) {
   const e = String(email).toLowerCase();
   const found = await env.DB.prepare('SELECT id FROM people WHERE email = ?').bind(e).first();

@@ -7,7 +7,7 @@
 import { generateRegistrationOptions, verifyRegistrationResponse, verifyAuthenticationResponse } from '@simplewebauthn/server';
 import { html, form, json, redirect, nowIso, fmtDate, HttpError } from './util.js';
 import { page } from './layout.js';
-import { audit } from './data.js';
+import { audit, TAUGHT_BY } from './data.js';
 import { notify, notifyMany } from './notify.js';
 import { signValue, readValue, getCookie, deviceOf, newDevice, deviceCookie, safeNext } from './auth.js';
 import { tzOf, localDate } from './tz.js';
@@ -138,9 +138,13 @@ export async function phonePage(ctx) {
       const r = await env.DB.prepare('INSERT OR IGNORE INTO phone_requests (account_id, person_id, reason, requested_at) VALUES (?, ?, ?, ?)').bind(acc.id, person.id, reason, nowIso()).run();
       if (!r.meta.changes) return back('Error: you already asked. Your department has your request.');
       await audit(env, acc.id, person.id, 'phone.request', reason);
-      const { results: managers } = await env.DB.prepare("SELECT DISTINCT person_id FROM roles WHERE account_id = ? AND role IN ('hod', 'admin')").bind(acc.id).all();
-      await notifyMany(env, acc.id, managers.map((x) => x.person_id), 'phone', `${person.name} asked to change the phone they check in with.`, `/a/${acc.slug}/phones`);
-      return back('Request sent to your department.');
+      // Whoever may decide: the lecturers of this student's courses, and the department's HOD and administrators.
+      const { results: deciders } = await env.DB.prepare(`SELECT person_id FROM roles WHERE account_id = ?1 AND role IN ('hod', 'admin')
+        UNION SELECT c.lecturer_id FROM registrations r JOIN courses c ON c.id = r.course_id LEFT JOIN semesters se ON se.id = c.semester_id WHERE r.account_id = ?1 AND r.person_id = ?2 AND c.lecturer_id IS NOT NULL AND (se.id IS NULL OR se.results_due >= ?3)
+        UNION SELECT cs.person_id FROM registrations r JOIN courses c ON c.id = r.course_id JOIN course_staff cs ON cs.course_id = c.id AND cs.role = 'lecturer' LEFT JOIN semesters se ON se.id = c.semester_id WHERE r.account_id = ?1 AND r.person_id = ?2 AND (se.id IS NULL OR se.results_due >= ?3)`)
+        .bind(acc.id, person.id, nowIso().slice(0, 10)).all();
+      await notifyMany(env, acc.id, deciders.map((x) => x.person_id), 'phone', `${person.name} asked to change the phone they check in with.`, `/a/${acc.slug}/phones`);
+      return back('Request sent to your lecturers and department.');
     }
     return back('');
   }
@@ -153,11 +157,11 @@ export async function phonePage(ctx) {
         <p class="muted small">${pk.last_used_at ? `Last used ${fmtDate(localDate(pk.last_used_at, tz))}. ` : ''}${pk.backed_up ? 'Synced by your Google or Apple account.' : 'Kept on this phone only.'}</p>
         <form method="post" class="row"><input type="hidden" name="action" value="label"><label>Name<input name="label" value="${pk.device_label}" maxlength="60"></label><button class="quiet">Save name</button></form></div>
       ${st.waiting ? html`<div class="note">Your phone change was approved. You can secure your new phone from ${fmtDate(localDate(st.waiting, tz))}. Until then, ask your lecturers to mark you by hand.</div>`
-        : st.request ? html`<div class="note">Your request to change phone is with your department. Keep using this phone until they decide.</div>`
+        : st.request ? html`<div class="note">Your request to change phone is with your lecturers and department. Keep using this phone until one of them decides.</div>`
         : html`<details class="addev"><summary class="btn quiet">I have a new phone</summary><form class="box" method="post"><input type="hidden" name="action" value="change">
           ${accounts.length > 1 ? html`<label>Department<select name="account">${accounts.map((a) => html`<option value="${a.id}">${a.name}</option>`)}</select></label>` : ''}
           <label>Why are you changing phone?<textarea name="reason" rows="3" required minlength="5" maxlength="300"></textarea></label>
-          <p class="muted small">Your department decides. After approval there is a ${WAIT_DAYS}-day wait before you can secure the new phone. For a lost or stolen phone, see your Head of Department, who can waive the wait.</p>
+          <p class="muted small">A lecturer of one of your courses, or your department, decides. After approval there is a ${WAIT_DAYS}-day wait before you can secure the new phone. For a lost or stolen phone, see one of them: they can waive the wait.</p>
           <button>Ask to change phone</button></form></details>`}`
     : html`<p>Check in by scanning, then unlocking your phone the way you always do: fingerprint, face or PIN. Nobody else can check in as you.</p>
       <div class="card"><button class="big" id="enrol" data-next="${next || '/me/passkey?msg=' + encodeURIComponent('This phone is secured.')}">Secure this phone</button>
@@ -241,13 +245,16 @@ export const activateDevice = (env, personId, device, label, at) => [
 
 export async function phonesPage(ctx) {
   const { env, account, access, person, request, url } = ctx;
-  need(access.manage, 'Only an administrator or the Head of Department can manage phones.');
+  need(access.manage || access.lecturer, 'Only lecturers, an administrator or the Head of Department can manage phones.');
+  // Lecturers see and decide only for students on the courses they teach.
+  const scope = access.manage ? '1' : TAUGHT_BY;
+  const scopeArgs = access.manage ? [] : [nowIso().slice(0, 10), person.id, person.id];
   const back = (m, student) => redirect(`/a/${account.slug}/phones?msg=${encodeURIComponent(m)}${student ? `&student=${encodeURIComponent(student)}` : ''}`);
   const now = nowIso();
   if (request.method === 'POST') {
     const f = await form(request);
-    const st = await env.DB.prepare('SELECT p.id, p.name FROM students s JOIN people p ON p.id = s.person_id WHERE s.account_id = ? AND s.person_id = ?').bind(account.id, String(f.person || '')).first();
-    if (!st) throw new HttpError(404, 'Student not found in this account.');
+    const st = await env.DB.prepare('SELECT p.id, p.name FROM students s JOIN people p ON p.id = s.person_id WHERE s.account_id = ? AND s.person_id = ? AND ' + scope).bind(account.id, String(f.person || ''), ...scopeArgs).first();
+    if (!st) throw new HttpError(404, access.manage ? 'Student not found in this account.' : 'This student is not on a course you teach.');
     const { passkey, request: rq } = await phoneState(env, st.id);
     // A student of two departments is decided by the one they asked, unless the wait is waived.
     const mine = rq && rq.account_id === account.id;
@@ -284,8 +291,8 @@ export async function phonesPage(ctx) {
   const waive = (id) => html`<details><summary class="btn quiet small">Waive the wait</summary><form method="post"><input type="hidden" name="person" value="${id}"><label>Reason (recorded)<input name="reason" required minlength="5" maxlength="300" placeholder="e.g. phone stolen during exams"></label><button name="action" value="waive">Remove old phone now</button></form></details>`;
   const student = url.searchParams.get('student');
   if (student) {
-    const s = await env.DB.prepare('SELECT p.id, p.name, p.passkey_unsupported, s.matric FROM students s JOIN people p ON p.id = s.person_id WHERE s.account_id = ? AND s.person_id = ?').bind(account.id, student).first();
-    if (!s) throw new HttpError(404, 'Student not found in this account.');
+    const s = await env.DB.prepare('SELECT p.id, p.name, p.passkey_unsupported, s.matric FROM students s JOIN people p ON p.id = s.person_id WHERE s.account_id = ? AND s.person_id = ? AND ' + scope).bind(account.id, student, ...scopeArgs).first();
+    if (!s) throw new HttpError(404, access.manage ? 'Student not found in this account.' : 'This student is not on a course you teach.');
     const st = await phoneState(env, s.id);
     const [keys, reqs] = await env.DB.batch([
       env.DB.prepare('SELECT k.*, r.name AS by_name FROM passkeys k LEFT JOIN people r ON r.id = k.revoked_by WHERE k.person_id = ? ORDER BY k.id DESC LIMIT 20').bind(s.id),
@@ -299,14 +306,15 @@ export async function phonesPage(ctx) {
   const q = (url.searchParams.get('q') || '').trim().slice(0, 60);
   const like = `%${q.replace(/[%_\\]/g, (c) => '\\' + c)}%`;
   const [open, list, counts] = await env.DB.batch([
-    env.DB.prepare("SELECT q.*, p.name, s.matric, k.device_label FROM phone_requests q JOIN people p ON p.id = q.person_id LEFT JOIN students s ON s.person_id = q.person_id AND s.account_id = q.account_id LEFT JOIN passkeys k ON k.person_id = q.person_id AND k.status = 'active' WHERE q.account_id = ? AND (q.decision IS NULL OR (q.decision = 'approved' AND q.effective_at > ?)) ORDER BY q.requested_at").bind(account.id, now),
-    env.DB.prepare("SELECT p.id, p.name, p.passkey_unsupported, s.matric, k.device_label, k.last_used_at, k.backed_up FROM students s JOIN people p ON p.id = s.person_id LEFT JOIN passkeys k ON k.person_id = p.id AND k.status = 'active' WHERE s.account_id = ? AND (p.name LIKE ? ESCAPE '\\' OR s.matric LIKE ? ESCAPE '\\') ORDER BY s.matric LIMIT 100").bind(account.id, like, like),
-    env.DB.prepare("SELECT COUNT(*) AS n, COUNT(k.id) AS secured FROM students s LEFT JOIN passkeys k ON k.person_id = s.person_id AND k.status = 'active' WHERE s.account_id = ?").bind(account.id),
+    env.DB.prepare(`SELECT q.*, p.name, s.matric, k.device_label FROM phone_requests q JOIN people p ON p.id = q.person_id ${access.manage ? 'LEFT ' : ''}JOIN students s ON s.person_id = q.person_id AND s.account_id = q.account_id LEFT JOIN passkeys k ON k.person_id = q.person_id AND k.status = 'active' WHERE q.account_id = ? AND (q.decision IS NULL OR (q.decision = 'approved' AND q.effective_at > ?)) AND ${scope} ORDER BY q.requested_at`).bind(account.id, now, ...scopeArgs),
+    env.DB.prepare("SELECT p.id, p.name, p.passkey_unsupported, s.matric, k.device_label, k.last_used_at, k.backed_up FROM students s JOIN people p ON p.id = s.person_id LEFT JOIN passkeys k ON k.person_id = p.id AND k.status = 'active' WHERE s.account_id = ? AND (p.name LIKE ? ESCAPE '\\' OR s.matric LIKE ? ESCAPE '\\') AND " + scope + ' ORDER BY s.matric LIMIT 100').bind(account.id, like, like, ...scopeArgs),
+    env.DB.prepare("SELECT COUNT(*) AS n, COUNT(k.id) AS secured FROM students s LEFT JOIN passkeys k ON k.person_id = s.person_id AND k.status = 'active' WHERE s.account_id = ? AND " + scope).bind(account.id, ...scopeArgs),
   ]);
   const c = counts.results[0];
   return page({ title: 'Phones', person, account, access, active: '/phones', flash: url.searchParams.get('msg') || '', body: html`<h1>Phones</h1>
-    <div class="cards"><div class="card"><div class="k">Phones secured</div><div class="v">${c.secured}</div><div class="k">of ${c.n} students</div></div><div class="card"><div class="k">Phone unlock at check-in</div><div class="v">${PASSKEY_MODES[account.passkey_mode][0]}</div><div class="k"><a href="/a/${account.slug}/settings#checkin">Change</a></div></div></div>
-    <h2>Phone changes</h2>${open.results.length ? html`<table><tr><th>Student</th><th>Reason</th><th></th></tr>${open.results.map((r) => html`<tr><td><a href="?student=${r.person_id}">${r.name}</a><br><small class="muted">${r.matric || ''} · ${r.device_label || ''}</small></td><td>${r.reason}</td>
+    <div class="cards"><div class="card"><div class="k">Phones secured</div><div class="v">${c.secured}</div><div class="k">of ${c.n} students</div></div><div class="card"><div class="k">Phone unlock at check-in</div><div class="v">${PASSKEY_MODES[account.passkey_mode][0]}</div>${access.manage ? html`<div class="k"><a href="/a/${account.slug}/settings#checkin">Change</a></div>` : ''}</div></div>
+    ${access.manage ? '' : html`<p class="muted">Students on the courses you teach. Every decision records your name.</p>`}
+    <h2>Phone changes</h2>${open.results.length ? html`<table><tr><th>Student</th><th>Reason</th><th><span class="vh">Actions</span></th></tr>${open.results.map((r) => html`<tr><td><a href="?student=${r.person_id}">${r.name}</a><br><small class="muted">${r.matric || ''} · ${r.device_label || ''}</small></td><td>${r.reason}</td>
       <td>${r.decision ? html`<p>New phone from ${d(r.effective_at)}</p>` : html`<form method="post"><input type="hidden" name="person" value="${r.person_id}"><button name="action" value="approve">Approve (${WAIT_DAYS}-day wait)</button> <button class="quiet" name="action" value="reject">Reject</button></form>`}${waive(r.person_id)}</td></tr>`)}</table>` : html`<p class="muted">None waiting.</p>`}
     <h2>Students</h2><form class="filter" method="get"><label>Find a student <input name="q" value="${q}" placeholder="Name or matric"></label> <button class="quiet">Find</button></form>
     <table><tr><th>Matric</th><th>Name</th><th>Phone</th><th>Last used</th></tr>${list.results.map((s) => html`<tr><td>${s.matric}</td><td><a href="?student=${s.id}">${s.name}</a></td><td>${s.device_label ? html`${s.device_label}${s.backed_up ? html` <span class="tag">synced</span>` : ''}` : html`<span class="muted">${s.passkey_unsupported ? 'Cannot be secured' : 'Not secured'}</span>`}</td><td>${d(s.last_used_at)}</td></tr>`)}</table>
