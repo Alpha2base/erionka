@@ -16,6 +16,7 @@ import { calendar } from './calendar.js';
 import { assessments, assessment, marks, materialsPost, FRAME_HOSTS } from './teaching.js';
 import { reports, attendancePage, directory, savePhone } from './reports.js';
 import { ownerConsole } from './owner.js';
+import { backupApi } from './backup.js';
 import { scan, done, verifyScan, livePage, liveStatus, closeMeeting, decideDevice } from './qr.js';
 import { personFromDevice } from './auth.js';
 import { demoPage, demoSignIn } from './demo.js';
@@ -107,6 +108,7 @@ async function route(request, env) {
   if (path === '/checkin') return checkin(ctx);
   if (path === '/api/checkin' && method === 'POST') return checkinApi(ctx);
   if (path === '/owner') return ownerConsole(ctx);
+  if (path === '/owner/backup') return backupApi(ctx);
 
   const m = /^\/a\/([a-z0-9-]+)(\/.*)?$/.exec(path);
   if (m) {

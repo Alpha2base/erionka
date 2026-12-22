@@ -9,6 +9,7 @@ import { platformPrivacyForm, privacyEditor } from './settings.js';
 import { siteDetails, siteForm } from './site.js';
 import { ROLE_LABELS } from './roles.js';
 import { demoPeople } from './demo.js';
+import { backupPanel } from './backup.js';
 
 export async function ownerConsole(ctx) {
   const { env, person, request, url } = ctx;
@@ -31,9 +32,10 @@ export async function ownerConsole(ctx) {
     }
     return redirect('/owner');
   }
-  const tabs = (on) => html`<nav class="seg tabs" aria-label="Owner console">${[['', '/owner', 'Accounts'], ['access', '/owner#access', 'Who has access'], ['site', '/owner#site', 'Site details'], ['privacy', '/owner#privacy', 'Privacy policy'], ctx.demo && ['demo', '/owner?tab=demo', 'Demo']].filter(Boolean)
+  const tabs = (on) => html`<nav class="seg tabs" aria-label="Owner console">${[['', '/owner', 'Accounts'], ['access', '/owner#access', 'Who has access'], ['site', '/owner#site', 'Site details'], ['privacy', '/owner#privacy', 'Privacy policy'], ['backup', '/owner?tab=backup', 'Backup'], ctx.demo && ['demo', '/owner?tab=demo', 'Demo']].filter(Boolean)
     .map(([k, to, label]) => html`<a href="${to}" class="${on === k ? 'on' : ''}" ${on === k ? raw('aria-current="page"') : ''}>${label}</a>`)}</nav>`;
   if (ctx.demo && url.searchParams.get('tab') === 'demo') return page({ title: 'Owner console', person, body: html`<div class="dash"><h1>Owner console</h1>${tabs('demo')}${demoPeople(ctx)}</div>` });
+  if (url.searchParams.get('tab') === 'backup') return page({ title: 'Backup', person, body: html`<h1>Owner console</h1>${tabs('backup')}${backupPanel()}` });
   const { results } = await env.DB.prepare(`SELECT a.*, (SELECT COUNT(*) FROM roles r WHERE r.account_id = a.id AND r.role = 'student') AS students,
       (SELECT p.email FROM roles r JOIN people p ON p.id = r.person_id WHERE r.account_id = a.id AND r.role = 'admin' ORDER BY r.id LIMIT 1) AS contact
     FROM accounts a ORDER BY a.verified, a.created_at DESC`).all();

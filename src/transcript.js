@@ -25,7 +25,7 @@ export async function records(env, accountId, personId = null) {
   const [{ results: regs }, { results: finals }] = await env.DB.batch([
     env.DB.prepare(`SELECT r.person_id, c.id, c.code, c.title, c.units, c.level, c.semester_id, s.session_label, s.name AS sem_name, s.lectures_start
       FROM registrations r JOIN courses c ON c.id = r.course_id AND c.account_id = r.account_id LEFT JOIN semesters s ON s.id = c.semester_id
-      WHERE r.account_id = ? AND (? IS NULL OR r.person_id = ?) ORDER BY s.lectures_start, c.code`).bind(accountId, personId, personId),
+      WHERE r.account_id = ? ${personId ? 'AND r.person_id = ?' : ''} ORDER BY s.lectures_start, c.code`).bind(accountId, ...(personId ? [personId] : [])),
     env.DB.prepare("SELECT DISTINCT course_id FROM assessments WHERE account_id = ? AND kind = 'exam' AND released = 1").bind(accountId),
   ]);
   const final = new Set(finals.map((r) => r.course_id));

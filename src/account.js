@@ -323,7 +323,7 @@ export async function courseDetail(ctx, courseId) {
   const listStudents = async () => (await env.DB.prepare(`SELECT p.id, p.name, p.email, s.matric, s.level, (SELECT COUNT(*) FROM checkins k JOIN meetings m ON m.id = k.meeting_id WHERE m.course_id = ? AND k.person_id = p.id) AS attended,
       (SELECT COUNT(*) FROM spot_checks x JOIN meetings m ON m.id = x.meeting_id WHERE m.course_id = r.course_id AND x.person_id = p.id AND x.result = 'missing') AS missed
     FROM registrations r JOIN people p ON p.id = r.person_id LEFT JOIN students s ON s.person_id = p.id AND s.account_id = r.account_id
-    WHERE r.course_id = ? AND r.account_id = ? ORDER BY s.matric`).bind(c.id, c.id, account.id).all()).results;
+    WHERE r.course_id = ? AND +r.account_id = ? ORDER BY s.matric`).bind(c.id, c.id, account.id).all()).results;
   const listMeetings = async () => (await env.DB.prepare('SELECT m.*, (SELECT COUNT(*) FROM checkins k WHERE k.meeting_id = m.id) AS present FROM meetings m WHERE m.course_id = ? AND m.account_id = ? ORDER BY m.opens_at DESC').bind(c.id, account.id).all()).results;
   const rate = (n, total) => (total ? Math.round((n / total) * 100) : 0);
   if (fx) {
@@ -380,7 +380,7 @@ export async function courseDetail(ctx, courseId) {
       <p class="muted">Red: below the 75% usually needed to sit the exam.</p>` : html`<p class="muted">No students registered.</p>`}`;
   } else {
     const meetings = await listMeetings();
-    const n = (await env.DB.prepare('SELECT COUNT(*) AS n FROM registrations WHERE course_id = ? AND account_id = ?').bind(c.id, account.id).first()).n;
+    const n = (await env.DB.prepare('SELECT COUNT(*) AS n FROM registrations WHERE course_id = ? AND +account_id = ?').bind(c.id, account.id).first()).n;
     content = html`${rights.teach ? html`<h2 id="take">Take attendance</h2>${takeForm(account, c, n)}` : ''}
     <h2>Classes so far (${meetings.length})</h2>${n ? exportBar(url, 'Download class list and attendance') : ''}${meetings.length ? html`<table><tr><th>Date</th><th>How</th><th>Code</th><th>Present</th><th>Register</th></tr>${meetings.map((m) => html`<tr><td>${localStamp(m.opens_at, tzOf(account))}</td><td>${modeLabel(m)}</td><td>${m.mode === 'manual' || !m.code_ok ? '–' : m.code}</td><td>${m.present} of ${n}</td>
       <td><a class="btn quiet small" href="/a/${account.slug}/meetings/${m.id}" aria-label="Open the register for ${localStamp(m.opens_at, tzOf(account))}">Open</a></td></tr>`)}</table>` : html`<p class="muted">None yet.</p>`}`;
