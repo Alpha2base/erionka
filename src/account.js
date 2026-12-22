@@ -87,15 +87,22 @@ export async function semesters(ctx) {
     }
     const err = checkSemester(f);
     if (err) return back(ctx, `/semester${f.id ? `?edit=${Number(f.id)}` : ''}`, `Error: ${err}`);
+    // Registration window and unit limits are optional.
+    const regOpens = isIsoDate(f.reg_opens) ? f.reg_opens : null, regCloses = isIsoDate(f.reg_closes) ? f.reg_closes : null;
+    if (regOpens && regCloses && regCloses < regOpens) return back(ctx, `/semester${f.id ? `?edit=${Number(f.id)}` : ''}`, 'Error: registration must close after it opens.');
+    const units = (v) => (Number.isInteger(Number(v)) && Number(v) > 0 && Number(v) <= 60 && v !== '' ? Number(v) : null);
+    const minU = units(f.min_units), maxU = units(f.max_units);
+    if (minU && maxU && maxU < minU) return back(ctx, `/semester${f.id ? `?edit=${Number(f.id)}` : ''}`, 'Error: the most units must be at least the fewest units.');
     const vals = [f.session_label, f.name.slice(0, 60), f.lectures_start, f.lectures_end, f.exams_start, f.exams_end, f.results_due];
+    const rules = [regOpens, regCloses, minU, maxU];
     if (f.id) {
-      await env.DB.prepare('UPDATE semesters SET session_label = ?, name = ?, lectures_start = ?, lectures_end = ?, exams_start = ?, exams_end = ?, results_due = ? WHERE id = ? AND account_id = ?')
-        .bind(...vals, Number(f.id), account.id).run();
+      await env.DB.prepare('UPDATE semesters SET session_label = ?, name = ?, lectures_start = ?, lectures_end = ?, exams_start = ?, exams_end = ?, results_due = ?, reg_opens = ?, reg_closes = ?, min_units = ?, max_units = ? WHERE id = ? AND account_id = ?')
+        .bind(...vals, ...rules, Number(f.id), account.id).run();
       await audit(env, account.id, ctx.person?.id, 'semester.update', `${f.session_label} ${f.name}`);
       return back(ctx, '/semester', 'Semester dates updated. Everyone’s calendar now shows the new dates.');
     }
-    await env.DB.prepare(`INSERT INTO semesters (account_id, session_label, name, lectures_start, lectures_end, exams_start, exams_end, results_due, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(account.id, ...vals, nowIso()).run();
+    await env.DB.prepare(`INSERT INTO semesters (account_id, session_label, name, lectures_start, lectures_end, exams_start, exams_end, results_due, reg_opens, reg_closes, min_units, max_units, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(account.id, ...vals, ...rules, nowIso()).run();
     await audit(env, account.id, ctx.person?.id, 'semester.create', `${f.session_label} ${f.name}`);
     return back(ctx, '/semester', 'Semester saved. Its dates now appear on everyone’s calendar.');
   }
@@ -107,6 +114,10 @@ export async function semesters(ctx) {
     <h2>${edit ? `Edit ${edit.session_label} ${edit.name}` : 'Add a semester'}</h2>
     <form class="box" method="post">${edit ? html`<input type="hidden" name="id" value="${edit.id}">` : ''}<div class="row"><label>Session<input name="session_label" placeholder="2026/2027" value="${edit?.session_label || ''}" required></label><label>Semester<input name="name" placeholder="First semester" value="${edit?.name || ''}" required></label></div>
     <div class="row">${DATE_FIELDS.map(([k, l]) => html`<label>${l}<input type="date" name="${k}" value="${edit?.[k] || ''}" required></label>`)}</div>
+    <fieldset class="how"><legend>Course registration (optional)</legend>
+      <div class="row"><label>Registration opens<input type="date" name="reg_opens" value="${edit?.reg_opens || ''}"></label><label>Registration closes<input type="date" name="reg_closes" value="${edit?.reg_closes || ''}"></label>
+      <label>Fewest units<input type="number" name="min_units" value="${edit?.min_units ?? ''}" min="1" max="60" placeholder="e.g. 15"></label><label>Most units<input type="number" name="max_units" value="${edit?.max_units ?? ''}" min="1" max="60" placeholder="e.g. 24"></label></div>
+      <p class="muted small">Outside the window students cannot add or drop courses. Above the most units, registration is refused; below the fewest, students see a warning.</p></fieldset>
     <p class="muted">Add holidays and closures on the calendar; they pause classes and attendance counting.</p><button>${edit ? 'Save changes' : 'Save semester'}</button>${edit ? html` <a class="btn quiet" href="?">Cancel</a>` : ''}</form>`);
 }
 
@@ -128,6 +139,22 @@ async function saveTeam(env, accountId, courseId, fd, allowed) {
 }
 const ticks = (name, people, chosen = new Set()) => html`<div class="ticks">${people.map((p) => html`<label class="tick"><input type="checkbox" name="${name}" value="${p.id}" ${chosen.has(p.id) ? 'checked' : ''}> ${p.name}</label>`)}</div>`;
 
+// A course's type for one student: the type set for their programme, otherwise the course's own type.
+export async function typesFor(env, accountId) {
+  const { results } = await env.DB.prepare('SELECT course_id, programme, category FROM course_types WHERE account_id = ?').bind(accountId).all();
+  return results;
+}
+const norm = (s) => String(s || '').trim().toLowerCase();
+export const typeOf = (types, course, programme) => types.find((t) => t.course_id === course.id && norm(t.programme) === norm(programme))?.category || course.category;
+
+// Is course registration open today (in the account's time zone)?
+export function regState(sem, today) {
+  if (!sem) return { open: true };
+  if (sem.reg_opens && today < sem.reg_opens) return { open: false, why: `Course registration opens on ${fmtDate(sem.reg_opens)}.` };
+  if (sem.reg_closes && today > sem.reg_closes) return { open: false, why: `Course registration closed on ${fmtDate(sem.reg_closes)}. Ask your level adviser.` };
+  return { open: true, until: sem.reg_closes };
+}
+
 export async function courses(ctx) {
   const { env, account, access, person, request, url } = ctx;
   need(access.member);
@@ -137,14 +164,35 @@ export async function courses(ctx) {
     const f = Object.fromEntries([...fd.entries()].map(([k, v]) => [k, String(v).trim()]));
     if (f.action === 'register' || f.action === 'drop') {
       need(access.student, 'Only students register for courses.');
-      const c = await env.DB.prepare('SELECT id, code, category FROM courses WHERE id = ? AND account_id = ?').bind(Number(f.course_id), account.id).first();
+      const c = await env.DB.prepare('SELECT id, code, category, units FROM courses WHERE id = ? AND account_id = ?').bind(Number(f.course_id), account.id).first();
       if (!c) return back(ctx, '/courses', 'Error: course not found.');
-      if (f.action === 'drop' && c.category === 'C') return back(ctx, '/courses', `Error: ${c.code} is compulsory, so it cannot be dropped. Ask your level adviser.`);
+      const reg = regState(sem, local(new Date(), tzOf(account)).date);
+      if (!reg.open) return back(ctx, '/courses', `Error: ${reg.why}`);
+      const me = await studentRecord(env, account.id, person.id);
+      const cat = typeOf(await typesFor(env, account.id), c, me?.programme);
+      if (f.action === 'drop' && cat === 'C') return back(ctx, '/courses', `Error: ${c.code} is compulsory${me?.programme ? ` for ${me.programme}` : ''}, so it cannot be dropped. Ask your level adviser.`);
+      if (f.action === 'register' && sem?.max_units) {
+        const have = (await env.DB.prepare('SELECT COALESCE(SUM(c.units), 0) AS n FROM registrations r JOIN courses c ON c.id = r.course_id WHERE r.account_id = ? AND r.person_id = ? AND c.semester_id = ? AND c.id != ?').bind(account.id, person.id, sem.id, c.id).first()).n;
+        if (have + c.units > sem.max_units) return back(ctx, '/courses', `Error: ${c.code} would take you to ${have + c.units} units; the most allowed this semester is ${sem.max_units}. Drop an elective or optional course first.`);
+      }
       if (f.action === 'register') await env.DB.prepare('INSERT OR IGNORE INTO registrations (course_id, person_id, account_id) VALUES (?, ?, ?)').bind(c.id, person.id, account.id).run();
       else await env.DB.prepare('DELETE FROM registrations WHERE course_id = ? AND person_id = ? AND account_id = ?').bind(c.id, person.id, account.id).run();
       return back(ctx, '/courses', f.action === 'register' ? `Registered for ${c.code}.` : `Deregistered from ${c.code}.`);
     }
     need(access.manage);
+    if (f.action === 'type') {
+      const c = await env.DB.prepare('SELECT id, code FROM courses WHERE id = ? AND account_id = ?').bind(Number(f.course_id), account.id).first();
+      const programme = String(f.programme || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+      if (!c || !programme) return back(ctx, '/courses', 'Error: choose a course and type the programme.');
+      if (f.category === 'default') await env.DB.prepare('DELETE FROM course_types WHERE course_id = ? AND account_id = ? AND lower(programme) = lower(?)').bind(c.id, account.id, programme).run();
+      else {
+        if (!CATEGORIES[f.category]) return back(ctx, '/courses', 'Error: choose C, E or O.');
+        await env.DB.batch([env.DB.prepare('DELETE FROM course_types WHERE course_id = ? AND account_id = ? AND lower(programme) = lower(?)').bind(c.id, account.id, programme),
+          env.DB.prepare('INSERT INTO course_types (course_id, account_id, programme, category) VALUES (?, ?, ?, ?)').bind(c.id, account.id, programme, f.category)]);
+      }
+      await audit(env, account.id, person.id, 'course.type', `${c.code} ${programme} ${f.category}`);
+      return back(ctx, '/courses', f.category === 'default' ? `${c.code} uses its own type again for ${programme}.` : `${c.code} is now ${CATEGORIES[f.category].toLowerCase()} for ${programme}.`);
+    }
     if (!sem) return back(ctx, '/courses', 'Error: set the semester dates first.');
     const code = String(f.code || '').toUpperCase().replace(/\s+/g, ' ').slice(0, 12);
     if (!/^[A-Z]{2,4} ?\d{3}[A-Z]?$/.test(code)) return back(ctx, '/courses', 'Error: course code should look like CSC 301.');
@@ -168,12 +216,17 @@ export async function courses(ctx) {
   const { results: list } = await env.DB.prepare(`SELECT c.*, p.name AS lecturer, (SELECT COUNT(*) FROM registrations r WHERE r.course_id = c.id) AS registered,
       (SELECT GROUP_CONCAT(pp.name, ', ') FROM course_staff cs JOIN people pp ON pp.id = cs.person_id WHERE cs.course_id = c.id AND cs.role = 'lecturer') AS team
     FROM courses c LEFT JOIN people p ON p.id = c.lecturer_id WHERE c.account_id = ? AND (? IS NULL OR c.semester_id = ?) ORDER BY c.level, c.code`).bind(account.id, sem?.id ?? null, sem?.id ?? null).all();
-  let mine = new Set(), myLevel = null;
+  let mine = new Set(), myLevel = null, myProgramme = null;
+  const types = await typesFor(env, account.id);
   if (access.student) {
     const { results: reg } = await env.DB.prepare('SELECT course_id FROM registrations WHERE account_id = ? AND person_id = ?').bind(account.id, person.id).all();
     mine = new Set(reg.map((r) => r.course_id));
-    myLevel = (await studentRecord(env, account.id, person.id))?.level;
+    const rec = await studentRecord(env, account.id, person.id);
+    myLevel = rec?.level; myProgramme = rec?.programme || null;
+    // Students see each course's type for their own programme.
+    for (const c of list) c.category = typeOf(types, c, myProgramme);
   }
+  const regNow = regState(sem, local(new Date(), tzOf(account)).date);
   const staff = access.manage ? await staffOf(env, account.id) : [];
   // Filters: category (C, E, O), level, and for students "registered" or "can register".
   const cat = CATEGORIES[url.searchParams.get('cat')] ? url.searchParams.get('cat') : '';
@@ -192,6 +245,9 @@ export async function courses(ctx) {
     const units = (k) => reg.filter((c) => !k || c.category === k).reduce((n, c) => n + c.units, 0);
     summary = html`<div class="cards"><div class="card"><div class="k">Registered</div><div class="v">${reg.length}</div><div class="k">${units()} units</div></div>
       ${Object.entries(CATEGORIES).map(([k, label]) => html`<div class="card"><div class="k"><span class="cat cat-${k}">${k}</span> ${label}</div><div class="v">${reg.filter((c) => c.category === k).length}</div><div class="k">${units(k)} units</div></div>`)}</div>
+      ${!regNow.open ? html`<div class="note err">${regNow.why}</div>` : regNow.until ? html`<div class="note">Course registration is open until ${fmtDate(regNow.until)}.</div>` : ''}
+      ${sem?.max_units && units() > sem.max_units ? html`<div class="note err">You have ${units()} units; the most allowed is ${sem.max_units}.</div>` : ''}
+      ${sem?.min_units && units() < sem.min_units ? html`<div class="note err">You have ${units()} units; you need at least ${sem.min_units} this semester.</div>` : ''}
       ${missing.length ? html`<div class="note err">You have not registered ${missing.length} compulsory course${missing.length === 1 ? '' : 's'} for ${myLevel} level: ${missing.map((c) => c.code).join(', ')}.</div>` : ''}`;
   }
   return view(ctx, 'Courses', '/courses', html`<h1>Courses${sem ? html` <span class="muted" style="font-size:15px">· ${sem.session_label} ${sem.name}</span>` : ''}</h1>
@@ -204,7 +260,15 @@ export async function courses(ctx) {
     ${shown.length ? html`<table><tr><th>Code</th><th>Title</th><th>Type</th><th>Level</th><th>Units</th><th>Module leader</th><th>Lecturers</th><th>Registered</th>${access.student ? html`<th></th>` : ''}</tr>
     ${shown.map((c) => html`<tr><td>${access.staff || mine.has(c.id) ? html`<a href="/a/${account.slug}/courses/${c.id}">${c.code}</a>` : c.code}</td><td>${c.title}</td><td><span class="cat cat-${c.category}" title="${CATEGORIES[c.category]}">${c.category}</span></td><td>${c.level}</td><td>${c.units}</td><td>${c.lecturer || html`<span class="muted">not assigned</span>`}</td><td class="small">${c.team || ''}</td><td>${c.registered}</td>
       ${access.student ? html`<td>${mine.has(c.id) ? (c.category === 'C' ? html`<span class="tag ok-tag" title="Compulsory courses cannot be dropped">Registered</span>` : html`<form class="inline" method="post"><input type="hidden" name="course_id" value="${c.id}"><button class="quiet small" name="action" value="drop">Deregister</button></form>`) : canReg(c) ? html`<form class="inline" method="post"><input type="hidden" name="course_id" value="${c.id}"><button class="small" name="action" value="register">Register</button></form>` : ''}</td>` : ''}</tr>`)}</table>
-    <p class="muted small">C: compulsory (cannot be dropped) · E: elective (choose from a list) · O: optional.</p>` : html`<p class="muted">${list.length ? 'No courses match these filters.' : 'No courses yet.'}</p>`}
+    <p class="muted small">C: compulsory (cannot be dropped) · E: elective (choose from a list) · O: optional.${myProgramme ? ` Types shown are for ${myProgramme}.` : ''}${sem?.min_units || sem?.max_units ? ` Units this semester: ${sem.min_units || 0} to ${sem.max_units || 'no limit'}.` : ''}</p>` : html`<p class="muted">${list.length ? 'No courses match these filters.' : 'No courses yet.'}</p>`}
+    ${access.manage ? html`<h2>Type by programme</h2><p class="muted small">A course can be compulsory for one programme and elective or optional for another. Students see the type for the programme on their record.</p>
+      ${types.length ? html`<table><tr><th>Course</th><th>Programme</th><th>Type</th></tr>${types.map((t) => html`<tr><td>${list.find((c) => c.id === t.course_id)?.code || t.course_id}</td><td>${t.programme}</td><td><span class="cat cat-${t.category}">${t.category}</span></td></tr>`)}</table>` : ''}
+      <form class="box wide" method="post"><input type="hidden" name="action" value="type"><div class="row">
+        <label>Course<select name="course_id">${list.map((c) => html`<option value="${c.id}">${c.code} · ${c.title}</option>`)}</select></label>
+        <label>Programme<input name="programme" list="programmes" maxlength="80" placeholder="e.g. Computer Science" required></label>
+        <label>Type<select name="category">${Object.entries(CATEGORIES).map(([k, l]) => html`<option value="${k}">${k} · ${l}</option>`)}<option value="default">Use the course's own type</option></select></label></div>
+        <datalist id="programmes">${[...new Set(types.map((t) => t.programme))].map((p) => html`<option value="${p}">`)}</datalist>
+        <button>Save type</button></form>` : ''}
     ${access.manage ? html`<h2>Add a course</h2><form class="box wide" method="post"><input type="hidden" name="action" value="add">
       <div class="row"><label>Code<input name="code" placeholder="CSC 301" required></label><label>Units<input type="number" name="units" value="3" min="1" max="12"></label><label>Level (type it)${levelInput()}</label></div>
       <label>Title<input name="title" required maxlength="120"></label>

@@ -110,7 +110,8 @@ export async function reports(ctx) {
     parts.push(html`<h2>My progress${sem ? html` <span class="muted" style="font-size:14px">· ${sem.session_label} ${sem.name}</span>` : ''}</h2>
       <div class="cards"><div class="card"><div class="k">GPA (released results)</div><div class="v">${gpa === null ? '–' : gpa.toFixed(2)}</div><div class="k">out of 5.00</div></div>
         <div class="card"><div class="k">Attendance</div><div class="v ${attAll[1] && pct(...attAll) < AT_RISK_ATTENDANCE ? 'bad' : ''}">${attAll[1] ? `${pct(...attAll)}%` : '–'}</div><div class="k">${attAll[0]} of ${attAll[1]} classes</div></div>
-        <div class="card"><div class="k">Courses</div><div class="v">${mine.length}</div><div class="k">${units} units graded</div></div></div>
+        <div class="card"><div class="k">Courses</div><div class="v">${mine.length}</div><div class="k">${units} units graded</div></div>
+        <a class="card tile-link" href="/a/${account.slug}/transcript"><div class="k">Transcript</div><div class="v">CGPA →</div><div class="k">every semester</div></a></div>
       ${rows.length ? html`<table><tr><th>Course</th><th>Units</th><th>Total so far</th><th>Grade</th><th>Attendance</th></tr>${rows.map((r) => html`<tr><td>${r.c.code} · ${r.c.title}</td><td>${r.c.units}</td>
         <td>${r.t ? html`<span class="meter" style="--v:${Math.round(r.t.total)}%"></span> ${fmt(r.t.total)}%` : html`<span class="muted">No results yet</span>`}</td><td><b class="grade g-${r.g.letter}">${r.g.letter}</b></td>
         <td class="${r.held && pct(r.came, r.held) < AT_RISK_ATTENDANCE ? 'bad' : ''}">${r.held ? `${pct(r.came, r.held)}% (${r.came}/${r.held})` : '–'}</td></tr>`)}</table>` : html`<p class="muted">Register for courses to see your progress.</p>`}
@@ -220,7 +221,7 @@ async function staffAnalytics(ctx, sem, parts) {
       rows: list2.map((p) => [p.matric || '', p.name, p.level || null, p.courses.join(' '), r1(p.total), p.total === null ? '' : grade(p.total).letter, p.att, p.risky.join(' ')]) }];
     body = html`<p class="muted small">${list2.length} student${list2.length === 1 ? '' : 's'}.</p>
       ${list2.length ? html`<table><tr>${th('matric', 'Matric')}${th('name', 'Name')}<th>Level</th><th>Courses</th>${th('total', 'Average total')}<th>Grade</th>${th('att', 'Attendance')}<th>At risk in</th></tr>
-      ${list2.slice(0, 500).map((p) => { const g = p.total === null ? null : grade(p.total); return html`<tr><td>${p.matric || ''}</td><td>${p.name}</td><td>${p.level || ''}</td><td class="small">${p.courses.join(', ')}</td>
+      ${list2.slice(0, 500).map((p) => { const g = p.total === null ? null : grade(p.total); return html`<tr><td>${p.matric || ''}</td><td>${access.manage || access.oversight || access.has('level_adviser') || access.has('exam_officer') ? html`<a href="/a/${account.slug}/transcript?student=${p.id}">${p.name}</a>` : p.name}</td><td>${p.level || ''}</td><td class="small">${p.courses.join(', ')}</td>
         <td>${p.total === null ? '–' : html`<span class="meter" style="--v:${Math.round(p.total)}%"></span> ${fmt(p.total)}%`}</td><td>${g ? html`<span class="grade g-${g.letter}">${g.letter}</span>` : '–'}</td>
         <td class="${p.att !== null && p.att < AT_RISK_ATTENDANCE ? 'bad' : ''}">${p.att === null ? '–' : `${p.att}%`}</td><td class="small ${p.risky.length ? 'bad' : ''}">${p.risky.join(', ')}</td></tr>`; })}</table>` : html`<p class="muted">No students match.</p>`}`;
   } else if (tab === 'attendance') {
@@ -364,4 +365,56 @@ export async function savePhone(ctx) {
   if (phone && !/^\+?[\d\s()-]{7,20}$/.test(phone)) return redirect('/me?msg=' + encodeURIComponent('Error: enter a phone number such as +234 803 123 4567.'));
   await env.DB.prepare('UPDATE people SET phone = ? WHERE id = ?').bind(phone || null, person.id).run();
   return redirect('/me?msg=' + encodeURIComponent(phone ? 'Phone number saved. Staff in your accounts can see it.' : 'Phone number removed.'));
+}
+
+// ---------------------------------------------------------------- transcript
+
+// Every semester's courses with released results, a GPA for each semester and a cumulative GPA (CGPA).
+// A course counts as final once its exam (or, with no exam, every assessment) is released; until then it
+// is shown as provisional and left out of the CGPA.
+export async function transcript(ctx) {
+  const { env, account, access, person, url } = ctx;
+  need(access.member);
+  let who = person.id;
+  const asked = url.searchParams.get('student');
+  if (asked && asked !== person.id) { need(access.manage || access.oversight || access.has?.('level_adviser') || access.has?.('exam_officer'), 'Only staff who oversee results can see another student’s transcript.'); who = asked; }
+  else need(access.student, 'Choose a student from the Students report to see a transcript.');
+  const p = await env.DB.prepare('SELECT p.name, s.matric, s.level, s.programme FROM people p JOIN students s ON s.person_id = p.id AND s.account_id = ? WHERE p.id = ?').bind(account.id, who).first();
+  if (!p) throw new HttpError(404, 'Student not found.');
+  const { results: regs } = await env.DB.prepare(`SELECT c.id, c.code, c.title, c.units, c.semester_id, se.session_label, se.name AS sem_name, se.lectures_start,
+      (SELECT COUNT(*) FROM assessments a WHERE a.course_id = c.id AND a.released = 0 AND (a.kind = 'exam' OR NOT EXISTS (SELECT 1 FROM assessments e WHERE e.course_id = c.id AND e.kind = 'exam'))) AS pending
+    FROM registrations r JOIN courses c ON c.id = r.course_id LEFT JOIN semesters se ON se.id = c.semester_id
+    WHERE r.account_id = ? AND r.person_id = ? ORDER BY se.lectures_start, c.code`).bind(account.id, who).all();
+  const { totals } = await courseTotals(env, account.id, { personId: who, onlyReleased: true });
+  const sems = [];
+  let cu = 0, cp = 0;
+  for (const c of regs) {
+    let s = sems.find((x) => x.id === c.semester_id);
+    if (!s) { s = { id: c.semester_id, label: c.session_label ? `${c.session_label} ${c.sem_name}` : 'No semester', rows: [], units: 0, points: 0 }; sems.push(s); }
+    const t = totals.get(c.id)?.get(who);
+    const g = t ? grade(t.total) : grade(null);
+    const final = !!t && !c.pending;
+    if (final) { s.units += c.units; s.points += g.point * c.units; cu += c.units; cp += g.point * c.units; }
+    s.rows.push({ c, t, g, final });
+  }
+  for (const s of sems) { s.gpa = s.units ? s.points / s.units : null; }
+  const cgpa = cu ? cp / cu : null;
+  const cls = cgpa === null ? '' : cgpa >= 4.5 ? 'First class' : cgpa >= 3.5 ? 'Second class upper' : cgpa >= 2.4 ? 'Second class lower' : cgpa >= 1.5 ? 'Third class' : cgpa >= 1 ? 'Pass' : 'Fail';
+  const status = (r) => (r.final ? 'Final' : r.t ? 'Provisional' : 'No results yet');
+  const fx = wantExport(url);
+  if (fx) return exportResponse(fx, { filename: `${account.slug}-transcript-${(p.matric || 'student').replace(/[^\w-]+/g, '-')}`, title: `Transcript: ${p.name}`,
+    subtitle: `${account.name} · ${p.matric} · ${p.programme || ''} ${p.level} level · CGPA ${cgpa === null ? '-' : cgpa.toFixed(2)}${cls ? ` (${cls})` : ''} · ${cu} units · unofficial copy`,
+    sheets: [{ name: 'Transcript', columns: ['Semester', 'Code', 'Title', 'Units', 'Total %', 'Grade', 'Points', 'Status'],
+      rows: sems.flatMap((s) => [...s.rows.map((r) => [s.label, r.c.code, r.c.title, r.c.units, r1(r.t?.total ?? null), r.t ? r.g.letter : '', r.final ? r.g.point : null, status(r)]),
+        [s.label, '', 'Semester GPA', s.units, null, '', s.gpa === null ? null : Math.round(s.gpa * 100) / 100, '']]) }] });
+  const qs = asked ? `?student=${encodeURIComponent(who)}` : '?';
+  return view(ctx, 'Transcript', '/reports', html`<h1>Transcript</h1><p class="muted">${p.name} · ${p.matric} · ${p.programme ? `${p.programme} · ` : ''}${p.level} level</p>
+    <div class="cards"><div class="card"><div class="k">CGPA</div><div class="v">${cgpa === null ? '–' : cgpa.toFixed(2)}</div><div class="k">out of 5.00${cls ? ` · ${cls}` : ''}</div></div>
+      <div class="card"><div class="k">Units with final results</div><div class="v">${cu}</div></div><div class="card"><div class="k">Semesters</div><div class="v">${sems.length}</div></div></div>
+    ${exportBar(new URL(qs, url), 'Download transcript')}
+    ${sems.length ? sems.map((s) => html`<h2>${s.label} <span class="muted" style="font-size:14px">· GPA ${s.gpa === null ? '–' : s.gpa.toFixed(2)}</span></h2>
+      <table><tr><th>Code</th><th>Title</th><th>Units</th><th>Total</th><th>Grade</th><th>Status</th></tr>${s.rows.map((r) => html`<tr><td>${r.c.code}</td><td>${r.c.title}</td><td>${r.c.units}</td>
+        <td>${r.t ? `${fmt(r.t.total)}%` : '–'}</td><td><b class="grade g-${r.g.letter}">${r.g.letter}</b></td><td class="small ${r.final ? '' : 'muted'}">${status(r)}</td></tr>`)}</table>`)
+      : html`<p class="muted">No courses registered yet.</p>`}
+    <p class="muted small">Unofficial: built from results released in Erionka. Provisional courses (exam not yet released) are left out of the GPA. Degree class bands: 4.50 first, 3.50 second upper, 2.40 second lower, 1.50 third, 1.00 pass.</p>`);
 }

@@ -13,7 +13,7 @@ import { paletteFrom, DEFAULT_PALETTE } from './palettes.js';
 import { overview, semesters, courses, courseDetail, openCheckin, timetable, people } from './account.js';
 import { calendar } from './calendar.js';
 import { assessments, assessment, marks, materialsPost, moderationPost, FRAME_HOSTS } from './teaching.js';
-import { reports, attendancePage, directory, savePhone } from './reports.js';
+import { reports, attendancePage, directory, savePhone, transcript } from './reports.js';
 import { ownerConsole } from './owner.js';
 import { notificationsPage, accountSettings, accountPrivacy, profileSettings } from './notify.js';
 import { scan, done, livePage, liveStatus, closeMeeting, decideDevice } from './qr.js';
@@ -97,6 +97,7 @@ async function route(request, env) {
     if (rest === '/people') return people(actx);
     if (rest === '/reports') return reports(actx);
     if (rest === '/attendance') return attendancePage(actx);
+    if (rest === '/transcript') return transcript(actx);
     if (rest === '/staff') return directory(actx);
     if (rest === '/notifications') return notificationsPage(actx);
     if (rest === '/settings') return accountSettings(actx);
