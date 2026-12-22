@@ -51,16 +51,27 @@ test('timetable: lecturer, date, time, new venue and seats are saved in one go',
   assert.doesNotMatch(later.text, /Seminar Room 4/);
 });
 
-test('calendar has month, week and day views', async () => {
-  const { req, login } = setup();
+test('calendar has seven views, each within a person’s own classes', async () => {
+  const { env, req, login } = setup();
   await login('student');
-  for (const v of ['month', 'week', 'day']) {
+  for (const v of ['month', 'week', 'day', 'timetable', 'agenda', 'rooms', 'semester']) {
     const r = await req(`${S}/calendar?view=${v}`, { as: 'student' });
     assert.equal(r.status, 200, v);
     assert.match(r.text, new RegExp(`aria-selected="true" class="on" href="[^"]*view=${v}`));
   }
   const week = await req(`${S}/calendar?view=week`, { as: 'student' });
   assert.match(week.text, /CSC 301/);
+  // The timetable runs from 6 a.m. to 8 p.m., days down the side; rooms and semester keep to the same classes.
+  const grid = (await req(`${S}/calendar?view=timetable`, { as: 'student' })).text;
+  const hours = [...grid.matchAll(/<span>(\d+:00 – \d+:00 [ap]\.m\.)<\/span>/g)].map((m) => m[1]);
+  assert.deepEqual([hours.length, hours[0], hours[4], hours[5], hours[6], hours[13]], [14, '6:00 – 7:00 a.m.', '10:00 – 11:00 a.m.', '11:00 – 12:00 p.m.', '12:00 – 1:00 p.m.', '7:00 – 8:00 p.m.']);
+  for (const d of ['Monday', 'Friday']) assert.match(grid, new RegExp(`<b>${d}</b>`));
+  const codes = (t) => [...new Set([...t.matchAll(/CSC \d+/g)].map((m) => m[0]))].sort();
+  const { results } = await env.DB.prepare("SELECT c.code FROM registrations r JOIN courses c ON c.id = r.course_id WHERE r.person_id = 'demo-student-1'").all();
+  const own = new Set(results.map((r) => r.code));
+  for (const v of ['timetable', 'agenda', 'rooms']) assert.ok(codes((await req(`${S}/calendar?view=${v}`, { as: 'student' })).text).every((c) => own.has(c)), v);
+  assert.match((await req(`${S}/calendar?view=semester`, { as: 'student' })).text, /Week 1<small>/);
+  assert.equal((await req(`${S}/calendar?view=constructor`, { as: 'student' })).status, 200);
 });
 
 test('course team: HOD sets lecturers and moderators; a moderator can view but not edit assessments', async () => {
@@ -190,7 +201,7 @@ test('embedUrl and automatic marking rules', () => {
 test('new pages stay within the 50-query limit', async () => {
   const { env, req, login } = setup();
   await login('hod', 'lecturer', 'student');
-  const pages = [['hod', '/reports'], ['hod', '/staff'], ['hod', '/assessments'], ['hod', '/calendar?view=week'], ['hod', '/calendar?view=day'], ['hod', '/semester'],
+  const pages = [['hod', '/reports'], ['hod', '/staff'], ['hod', '/assessments'], ['hod', '/calendar?view=week'], ['hod', '/calendar?view=day'], ['hod', '/calendar?view=timetable'], ['hod', '/calendar?view=rooms'], ['hod', '/calendar?view=semester'], ['hod', '/semester'],
     ['lecturer', '/assessments/9501'], ['lecturer', '/assessments/9501/marks'], ['lecturer', '/courses/9203'], ['lecturer', '/reports?course=9203'],
     ['student', '/reports'], ['student', '/attendance'], ['student', '/assessments'], ['student', '/assessments/9501'], ['student', '/assessments/9507'], ['student', '/calendar']];
   for (const [who, path] of pages) {
