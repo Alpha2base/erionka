@@ -320,7 +320,8 @@ export async function courseDetail(ctx, courseId) {
   const tab = tabs.some(([k]) => k === url.searchParams.get('tab')) ? url.searchParams.get('tab') : tabs[0][0];
   const base = `/a/${account.slug}/courses/${c.id}`;
   const fx = access.staff ? wantExport(url) : null;
-  const listStudents = async () => (await env.DB.prepare(`SELECT p.id, p.name, p.email, s.matric, s.level, (SELECT COUNT(*) FROM checkins k JOIN meetings m ON m.id = k.meeting_id WHERE m.course_id = ? AND k.person_id = p.id) AS attended
+  const listStudents = async () => (await env.DB.prepare(`SELECT p.id, p.name, p.email, s.matric, s.level, (SELECT COUNT(*) FROM checkins k JOIN meetings m ON m.id = k.meeting_id WHERE m.course_id = ? AND k.person_id = p.id) AS attended,
+      (SELECT COUNT(*) FROM spot_checks x JOIN meetings m ON m.id = x.meeting_id WHERE m.course_id = r.course_id AND x.person_id = p.id AND x.result = 'missing') AS missed
     FROM registrations r JOIN people p ON p.id = r.person_id LEFT JOIN students s ON s.person_id = p.id AND s.account_id = r.account_id
     WHERE r.course_id = ? AND r.account_id = ? ORDER BY s.matric`).bind(c.id, c.id, account.id).all()).results;
   const listMeetings = async () => (await env.DB.prepare('SELECT m.*, (SELECT COUNT(*) FROM checkins k WHERE k.meeting_id = m.id) AS present FROM meetings m WHERE m.course_id = ? AND m.account_id = ? ORDER BY m.opens_at DESC').bind(c.id, account.id).all()).results;
@@ -375,7 +376,7 @@ export async function courseDetail(ctx, courseId) {
       <label>Matric number<input name="matric" required autocapitalize="characters" placeholder="CSC/2024/001"></label>
       <p class="muted small">For changes after registration closes, or above the unit limit. Every change is recorded.</p>
       <div class="row"><button name="action" value="enrol">Register for ${c.code}</button><button class="quiet" name="action" value="unenrol">Remove from ${c.code}</button></div></form></details>` : ''}
-    ${students.length ? html`<table><tr><th>Matric</th><th>Name</th><th>Attended</th><th>Rate</th>${phones ? html`<th>Phone</th>` : ''}</tr>${students.map((s) => html`<tr><td>${s.matric || ''}</td><td>${s.name}</td><td>${s.attended} of ${total}</td><td class="${total && rate(s.attended, total) < 75 ? 'bad' : ''}">${rate(s.attended, total)}%</td>${phones ? html`<td>${s.matric ? html`<a href="/a/${account.slug}/phones?student=${s.id}" aria-label="View the check-in phone of ${s.name}">View</a>` : ''}</td>` : ''}</tr>`)}</table>
+    ${students.length ? html`<table><tr><th>Matric</th><th>Name</th><th>Attended</th><th>Rate</th>${phones ? html`<th>Phone</th>` : ''}</tr>${students.map((s) => html`<tr><td>${s.matric || ''}</td><td>${s.name}${s.missed ? html` <span class="tag bad-tag">missed ${s.missed} spot check${s.missed === 1 ? '' : 's'}</span>` : ''}</td><td>${s.attended} of ${total}</td><td class="${total && rate(s.attended, total) < 75 ? 'bad' : ''}">${rate(s.attended, total)}%</td>${phones ? html`<td>${s.matric ? html`<a href="/a/${account.slug}/phones?student=${s.id}" aria-label="View the check-in phone of ${s.name}">View</a>` : ''}</td>` : ''}</tr>`)}</table>
       <p class="muted">Red: below the 75% usually needed to sit the exam.</p>` : html`<p class="muted">No students registered.</p>`}`;
   } else {
     const meetings = await listMeetings();

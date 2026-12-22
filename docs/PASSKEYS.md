@@ -30,7 +30,7 @@ The student asks (My page › Your check-in phone). A lecturer of one of the stu
 - **Fixed QR codes.** A lecturer can choose a code that stays the same until check-in closes. A photo of it works from anywhere until then, although a secured phone must still be unlocked. The changing code is the default.
 - **Synced passkeys** follow the student's Google or Apple account to their other devices. The Phones page shows "synced".
 - **No attestation.** A technically skilled student could imitate a phone in software. Passkeys stop casual cheating, not determined cheating.
-- **One phone, many hands.** A student who hands over the phone and its PIN can still be checked in by a friend. Spot checks cover that.
+- **One phone, many hands.** A student who hands over the phone and its PIN can still be checked in by a friend. Spot checks cover that: the lecturer presses **Spot check** on the projector page or register, Erionka picks names at random, and the lecturer answers Here or Not here. They catch it only if lecturers use them, best near the end of class.
 
 ## How it works
 

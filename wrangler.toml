@@ -1,5 +1,5 @@
-# Erionka pilot. Runs on the free workers.dev address; a custom subdomain can be added later with no code change
-# (sign-in works out its address from each request).
+# Erionka. erionka.com and www.erionka.com are attached to this Worker as custom domains in Cloudflare (Workers › erionka ›
+# Domains), not here, so that the deploy token needs no access to the domain. Sign-in works out its address from each request.
 name = "erionka"
 main = "src/index.js"
 compatibility_date = "2026-11-01"
@@ -11,6 +11,7 @@ keep_vars = true          # keep variables and secrets added in the Cloudflare d
 directory = "./public"   # the projector page script, its styles and the QR library (served before the Worker)
 
 [vars]
+MAIN_HOST = "erionka.com"  # the site's own address. www goes to it at once; workers.dev after the first Google sign-in there (src/address.js).
 DEMO_MODE = "owner"       # /demo (made-up people in a sample department) opens for OWNER_EMAILS only. "1" = anyone, "0" = nobody.
 # OWNER_EMAILS (comma-separated Google emails of the platform owner) is set in the dashboard, not here:
 # a value here would overwrite the dashboard one on every deploy.

@@ -23,6 +23,7 @@ import { notifyMany } from './notify.js';
 import {
   hmacHex, signValue, readValue, getCookie, deviceOf, newDevice, deviceCookie, googleConfigured,
 } from './auth.js';
+import { spotBlock } from './spot.js';
 import { studentCount, audit } from './data.js';
 import { PERSONAS } from './demo.js';
 import { phoneState, verifySigned, nonceState, nonceStmt, activateDevice, passkeyForPage, passkeyScripts, deviceLabel } from './passkey.js';
@@ -65,6 +66,9 @@ export async function checkinWithDevice(env, person, meeting, device, atIso, now
   if (at < meeting.opens_at || at >= meeting.closes_at) return { ok: false, reason: 'closed', error: `Check-in for ${meeting.course_code} is closed.` };
   const student = await env.DB.prepare("SELECT 1 FROM roles WHERE account_id = ? AND person_id = ? AND role = 'student'").bind(meeting.account_id, person.id).first();
   if (!student) return { ok: false, reason: 'not_student' };
+
+  const block = await spotBlock(env, meeting.id, person.id);
+  if (block) return { ok: false, reason: 'spot', error: block };
 
   const [mine, other, sameRoom] = await env.DB.batch([
     env.DB.prepare('SELECT id, status FROM devices WHERE person_id = ?').bind(person.id),
@@ -185,7 +189,7 @@ export async function livePage(ctx, mid) {
     <h2>Just arrived</h2><ul id="recent" class="recent"></ul>
     <h2>Phones to approve</h2><ul id="pending" class="pending"><li class="muted">None</li></ul>
     ${m.code_ok ? html`<p class="fallback">No camera? Go to <strong>${new URL(origin).host}/checkin</strong> and type <strong class="mono">${m.code}</strong></p>` : ''}
-    <p class="actions"><button id="closeNow" class="ghost">Close check-in</button> <a class="ghost" href="/a/${account.slug}/courses/${m.course_id}?tab=attendance">Attendance</a> <a class="ghost" href="/a/${account.slug}/meetings/${m.id}">Mark by hand</a></p>
+    <p class="actions"><button id="closeNow" class="ghost">Close check-in</button> <a class="ghost" href="/a/${account.slug}/courses/${m.course_id}?tab=attendance">Attendance</a> <a class="ghost" href="/a/${account.slug}/meetings/${m.id}">Mark by hand</a> <a class="ghost" href="/a/${account.slug}/meetings/${m.id}/spot" target="_blank" rel="noopener">Spot check</a></p>
   </aside>
 </main>
 <script src="/vendor/qrcode.js"></script><script src="/live.js"></script>

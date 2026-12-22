@@ -23,6 +23,8 @@ import { MANIFEST, ICON, SERVICE_WORKER, APP_JS } from './static.js';
 import { accountSettings, joiners, privacyPage, savePlatformPrivacy, saveProfile } from './settings.js';
 import { ownerLogin, saveSiteDetails } from './site.js';
 import { notificationsPage } from './notify.js';
+import { spotPage } from './spot.js';
+import { moveTo, signedInHere } from './address.js';
 import { transcript } from './transcript.js';
 import { importPage } from './import.js';
 
@@ -50,6 +52,9 @@ async function route(request, env) {
   const method = request.method;
   if (!['GET', 'HEAD', 'POST'].includes(method)) throw new HttpError(405, 'Method not allowed');
 
+  const moved = await moveTo(request, env);
+  if (moved) return moved;
+
   if (path === '/manifest.webmanifest') return asset(MANIFEST, 'application/manifest+json');
   if (path === '/icon.svg') return asset(ICON, 'image/svg+xml');
   if (path === '/sw.js') return asset(SERVICE_WORKER, 'text/javascript', 'no-cache');
@@ -75,7 +80,7 @@ async function route(request, env) {
   if (path === '/') return landing(ctx);
   if (path === '/login') return login(ctx);
   if (path === '/auth/google') return startGoogle(request, env);
-  if (path === '/auth/callback') return finishGoogle(request, env);
+  if (path === '/auth/callback') { const r = await finishGoogle(request, env); await signedInHere(request, env); return r; }
   if (path === '/auth/demo' && method === 'POST') return demoSignIn(ctx);
   if (path === '/demo') return demoPage(ctx);
   if (path === '/logout' && method === 'POST') {
@@ -136,8 +141,9 @@ async function route(request, env) {
     if (c && c[2] === '/attendance' && method === 'POST') return takeAttendance(actx, Number(c[1]));
     const reg = /^\/meetings\/(\d+)$/.exec(rest);
     if (reg) return register(actx, Number(reg[1]));
-    const mt = /^\/meetings\/(\d+)\/(live|status|close|code)$/.exec(rest);
+    const mt = /^\/meetings\/(\d+)\/(live|status|close|code|spot)$/.exec(rest);
     if (mt && mt[2] === 'live') return livePage(actx, Number(mt[1]));
+    if (mt && mt[2] === 'spot') return spotPage(actx, Number(mt[1]));
     if (mt && mt[2] === 'status') return liveStatus(actx, Number(mt[1]));
     if (mt && mt[2] === 'close' && method === 'POST') return closeMeeting(actx, Number(mt[1]));
     if (mt && mt[2] === 'code' && method === 'POST') return meetingCode(actx, Number(mt[1]));

@@ -189,6 +189,7 @@ export const HANDBOOK = [
       ['Approve new phones', 'A student on a new phone who has not secured one shows up under “Phones to approve”. Approving it replaces their old phone.'],
       ['Change a secured phone', 'Menu › Phones lists the students on your courses. Approve a request (the new phone works after 7 days), or write a reason to remove the old phone now. Your name is recorded.'],
       ['Close check-in', 'Press Close check-in, or let the time run out.'],
+      ['Spot check', 'Press Spot check on the projector page or the register. Erionka picks 3 to 20 names at random from those who checked in by phone. Call each name, then press Here or Not here. Not here removes the check-in, tells the student and stops them checking in to that class again. You can change an answer.'],
       ['Correct the register', 'Open the class register: press Mark everyone present, or tick the names of those who are here, then Save register. Every change records who made it.'],
     ],
     warn: ['Unticking a student removes their check-in, even a scanned one.', 'One phone cannot check in two students; a shared phone is refused.'],
