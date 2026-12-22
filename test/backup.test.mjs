@@ -79,7 +79,11 @@ test('a backup restores a new site exactly, and never carries the sign-in key', 
 });
 
 test('on the same site: missing records come back; edits are kept unless the owner asks for the old ones', async () => {
-  const s = await filled(), { blob } = await saveSite(s.api, quiet), raw = s.env.DB.raw;
+  const s = await filled(), raw = s.env.DB.raw;
+  raw.exec("UPDATE meetings SET secret = 'qr-' || id");
+  const { blob } = await saveSite(s.api, quiet), secrets = () => JSON.stringify(raw.prepare('SELECT id, secret FROM meetings').all());
+  const qr = secrets();
+  assert.match(qr, /qr-/);
   raw.exec("DELETE FROM courses WHERE account_id = 'real'; UPDATE students SET level = 200 WHERE person_id = 's1'; INSERT INTO venues (account_id, name) VALUES ('real', 'New hall')");
   const level = () => raw.prepare("SELECT level FROM students WHERE person_id = 's1'").get().level;
   await restoreSite(blob, 'add', s.api, quiet);
@@ -88,6 +92,7 @@ test('on the same site: missing records come back; edits are kept unless the own
   await restoreSite(blob, 'replace', s.api, quiet);
   assert.equal(level(), 100);
   assert.equal(raw.prepare("SELECT COUNT(*) AS n FROM venues WHERE name = 'New hall'").get().n, 1, 'nothing newer is deleted');
+  assert.equal(secrets(), qr, 'QR codes of classes already here keep working');
 });
 
 test('a backup from another site, a damaged file and any other zip are refused, and change nothing', async () => {
