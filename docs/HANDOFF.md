@@ -9,7 +9,7 @@ Paste this into a new Claude Code session, with the `Alpha2base/erionka` reposit
 - **Repo:** https://github.com/Alpha2base/erionka (AGPL-3.0). One Cloudflare Worker plus D1. Every push to `main` runs the tests, then deploys through GitHub Actions.
 - **Deploy is waiting on the owner.** The repository needs two secrets, `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. Until they are added, the deploy job skips with a warning. The first deploy creates the D1 database and fills in its id. See `docs/SETUP.md`.
 - **Google sign-in has never been tried live.** It needs `GOOGLE_CLIENT_ID` (a variable) and `GOOGLE_CLIENT_SECRET` (a secret), both set in the Cloudflare dashboard. The redirect URI is `https://<worker address>/auth/callback`.
-- **Tests:** `npm test` runs on Node 22 with no install. 49 tests run the Worker against node:sqlite through a D1 shim (`test/d1-shim.mjs`), which counts queries.
+- **Tests:** `npm test` runs on Node 22 with no install. 61 tests run the Worker against node:sqlite through a D1 shim (`test/d1-shim.mjs`), which counts queries.
 
 ## Code map
 
@@ -22,7 +22,11 @@ Paste this into a new Claude Code session, with the `Alpha2base/erionka` reposit
 | `src/account.js` | Account pages: overview, semester dates (HOD, admin, exam officer, course coordinator), courses with teaching teams, course page, one-save timetable (clash checks), people; `openCheckin` hands over to `openQr` |
 | `src/dashboard.js` | Account home: greeting, semester progress and role-based tiles with live counts |
 | `src/attendance.js` | Take attendance by QR, typed code or by hand; the register for each class, with marking and unmarking by hand |
-| `src/theme.js`, `src/palettes.js` | Colour themes: seven palettes, chosen at /theme and kept in a `palette` cookie; the Worker sets `data-palette` on `<html>` |
+| `src/theme.js`, `src/palettes.js` | Colour themes at /theme: ten backgrounds (3 dark, 7 light, or follow the device) in a `bg` cookie and seven accent palettes in a `palette` cookie; the Worker sets `data-bg`, `data-mode` and `data-palette` on `<html>` |
+| `src/notify.js` | Notifications (dashboard tile and /a/:slug/notifications), account settings (country, time zone, privacy notice) at /a/:slug/settings, the members' notice at /a/:slug/privacy, and profile settings at /me/settings. Email and WhatsApp are free one-tap `mailto:` and `wa.me` links in the receiver's chosen channel; nothing is sent automatically |
+| `src/import.js` | Bulk import of students and courses at /a/:slug/import from CSV, pasted rows or .xlsx (read with DecompressionStream) |
+| Moderation (`src/teaching.js`) | Non-exam marks are approved by another course-team member, exams by the HOD (admin if there is no HOD). Results release only after approval; every mark change goes to `mark_changes`, and a change after approval resets moderation and hides results |
+| Time zones (`src/util.js`) | Times are stored in UTC and shown in `accounts.timezone` (default Africa/Lagos): `local`, `fmtWhen`, `fmtClock`, `zonedToUtc` |
 | `src/export.js` | Excel (.xlsx, via a small zip writer), PDF (Helvetica, A4 landscape tables) and CSV from one `{ title, subtitle, sheets }` shape; `exportBar` adds the buttons, `?format=` picks the file |
 | `src/guide.js` | How to use Erionka by role at /guide, first tile on every dashboard, and the PDF manual (`/guide?all=1&format=pdf`) |
 | `src/calendar.js` | Month, week and day calendar: weekly classes expanded over the lecture period, one-off classes, semester dates and events |
@@ -30,7 +34,7 @@ Paste this into a new Claude Code session, with the `Alpha2base/erionka` reposit
 | `src/reports.js` | Analytics with tabs (overview, students, attendance, assessments), filters kept across tabs, CSV export; student "My progress" (released results, GPA, attendance), staff analytics, student attendance page, staff directory (contact details for staff only), phone number |
 | `src/demo.js` | Sample department (DEMO_MODE=1); `/auth/demo` accepts `next`, and `as=newstudent` creates a fresh person |
 | `public/` | Static assets served before the Worker: `live.js` (canvas QR and animation), `live.css`, `vendor/qrcode.js` (MIT, qrcode-generator 1.4.4) |
-| `migrations/` | `0001_init.sql`, `0002_qr_devices.sql` (meetings.mode/secret, checkins.device, devices table), `0005_attendance_categories.sql` (checkins.method and marked_by, courses.category C/E/O), `0004_course_coordinator.sql` (roles table rebuilt to allow `course_coordinator`), `0003_teaching.sql` (course_staff, slot lecturer/date/seats, materials, assessments, questions, submissions, people.phone) | `0006_join_roles.sql` rebuilds join_requests so people can ask to join as student, lecturer, HOD or administrator (with approved_by). Lecturers approve students, HOD or admin approve lecturers, only an admin approves a new HOD or admin. Levels are typed (100 to 1000, in hundreds; `parseLevel` in util.js).
+| `migrations/` | `0001_init.sql`, `0002_qr_devices.sql` (meetings.mode/secret, checkins.device, devices table), `0005_attendance_categories.sql` (checkins.method and marked_by, courses.category C/E/O), `0004_course_coordinator.sql` (roles table rebuilt to allow `course_coordinator`), `0003_teaching.sql` (course_staff, slot lecturer/date/seats, materials, assessments, questions, submissions, people.phone) | `0006_join_roles.sql` rebuilds join_requests so people can ask to join as student, lecturer, HOD or administrator (with approved_by). Lecturers approve students, HOD or admin approve lecturers, only an admin approves a new HOD or admin. Levels are typed (100 to 1000, in hundreds; `parseLevel` in util.js). `0007_settings_moderation.sql` adds accounts.country/timezone/privacy_notice, people.notify_channel, assessment moderation columns, `mark_changes`, semester registration window and unit limits, `course_types` (C/E/O per programme), join_requests.via/reviewed (QR joins reviewed afterwards) and `notifications`.
 
 ## How QR check-in works
 
