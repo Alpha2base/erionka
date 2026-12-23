@@ -10,7 +10,11 @@ keep_vars = true          # keep variables and secrets added in the Cloudflare d
 [assets]
 directory = "./public"   # the projector page script, its styles and the QR library (served before the Worker)
 
+[triggers]
+crons = ["17 * * * *"]   # hourly: clears old registers that departments asked to have cleared (src/usage.js)
+
 [vars]
+FREE_PLAN = "1"            # stay inside Cloudflare's free plan: pages rest before a daily limit is reached. "0" after moving to a paid plan.
 MAIN_HOST = "erionka.com"  # the site's own address. www goes to it at once; workers.dev after the first Google sign-in there (src/address.js).
 DEMO_MODE = "owner"       # /demo (made-up people in a sample department) opens for OWNER_EMAILS only. "1" = anyone, "0" = nobody.
 # OWNER_EMAILS (comma-separated Google emails of the platform owner) is set in the dashboard, not here:

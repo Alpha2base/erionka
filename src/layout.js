@@ -364,7 +364,7 @@ function accountNav(account, access, active) {
     ['Teaching', 'teach', pages],
     ['Students', 'people', [(a.manage || a.lecturer) && ['/people', a.manage ? 'People' : 'Join requests'], ['/joiners', 'New in class'], (a.manage || a.lecturer) && ['/phones', 'Phones'], a.manage && ['/import', 'Import']]],
     ['Records', 'chart', [['/reports', 'Reports'], transcript, attendance]],
-    ['Department', 'building', [['/staff', 'Staff'], a.setsDates && ['/semester', 'Semester dates'], a.manage && ['/settings', 'Settings'], a.owner && ['/owner?tab=backup', 'Site backup']]],
+    ['Department', 'building', [['/staff', 'Staff'], a.setsDates && ['/semester', 'Semester dates'], a.manage && ['/settings', 'Settings'], a.manage && ['/backup', 'Backup'], a.owner && ['/owner?tab=backup', 'Whole-site backup'], a.owner && ['/owner?tab=usage', 'Usage and notices']]],
   ] : [
     ['Learning', 'teach', pages],
     ['My record', 'chart', [attendance, ['/reports', 'My progress'], transcript]],

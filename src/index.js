@@ -17,6 +17,8 @@ import { assessments, assessment, marks, materialsPost, FRAME_HOSTS } from './te
 import { reports, attendancePage, directory, savePhone } from './reports.js';
 import { ownerConsole } from './owner.js';
 import { backupApi } from './backup.js';
+import { deptBackupPage, deptBackupData } from './deptbackup.js';
+import { meter, restPage, isLimitError, owes, openWhileOwed, hourly, dailyPercent, STEPS } from './usage.js';
 import { scan, done, verifyScan, livePage, liveStatus, closeMeeting, decideDevice } from './qr.js';
 import { personFromDevice } from './auth.js';
 import { demoPage, demoSignIn } from './demo.js';
@@ -47,7 +49,7 @@ function sameOrigin(request) {
 
 const asset = (body, type, cache = 'public, max-age=3600') => new Response(body, { headers: { 'content-type': type, 'cache-control': cache } });
 
-async function route(request, env) {
+async function route(request, env, usage) {
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/+$/, '') || '/';
   const method = request.method;
@@ -70,7 +72,7 @@ async function route(request, env) {
   // The demo and its people are for the owner alone (or everyone, on a copy with DEMO_MODE = "1").
   const demo = await demoAllowed(env, request, person);
   if (isDemoPerson(person) && !demo) person = null;
-  const ctx = { request, env, url, person, demo };
+  const ctx = { request, env, url, person, demo, usage: usage?.now(), meter: usage };
 
   const q = /^\/q\/([0-9a-f.]+)$/.exec(path);
   if (path === '/checkin/offline') return checkinOffline();
@@ -119,6 +121,10 @@ async function route(request, env) {
     access.demo = demo && (access.owner || isDemoPerson(person));   // shows Demo in the menu
     const actx = { ...ctx, account, access };
     const rest = m[2] || '';
+    // While a backup is owed, the head's other pages wait (not when backups themselves are resting).
+    if (method === 'GET' && access.manage && !access.owner && owes(account, ctx.usage?.round) && !openWhileOwed(rest) && dailyPercent(ctx.usage) < STEPS.rest) return redirect(`/a/${account.slug}/backup`);
+    if (rest === '/backup') return deptBackupPage(actx);
+    if (rest === '/backup/data') return deptBackupData(actx);
     if (rest === '') return overview(actx);
     if (rest === '/semester') return semesters(actx);
     if (rest === '/calendar') return calendar(actx);
@@ -157,11 +163,19 @@ async function route(request, env) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, cx) {
+    const usage = await meter(env);
+    if (usage) env = usage.env;
     let res;
     try {
-      res = await route(request, env);
+      const why = await usage?.check(request);
+      res = why ? restPage(request, why) : await route(request, env, usage);
     } catch (e) {
+      if (usage && isLimitError(e)) {
+        console.error(e);
+        if (!/DB size/i.test(e.message)) usage.state.full = true;
+        return restPage(request, 'Erionka has reached a limit of its free hosting, so this could not be done. Try again after 00:00 UTC (1:00 am in Nigeria).');
+      }
       const status = e instanceof HttpError ? e.status : 500;
       if (status === 500) console.error(e);
       let person = await currentPerson(request, env).catch(() => null);
@@ -169,6 +183,7 @@ export default {
       res = page({ title: status === 404 ? 'Not found' : 'Problem', person, body: html`<h1>${status === 404 ? 'Not found' : 'Sorry'}</h1><p>${status === 500 ? 'Something went wrong. Please try again.' : e.message}</p><p><a href="/">Home</a></p>` });
       res = new Response(res.body, { status, headers: res.headers });
     }
+    if (usage) { const saved = usage.save(); if (cx?.waitUntil) cx.waitUntil(saved); else await saved; }
     // The chosen colour theme is set on <html> here, so every page arrives in it. Link previews need the picture's full address.
     const attrs = themeAttrs(request);
     let body = res.body;
@@ -177,4 +192,6 @@ export default {
     for (const [k, v] of Object.entries(SECURITY_HEADERS)) if (!out.headers.has(k)) out.headers.set(k, v);
     return out;
   },
+  // Every hour (wrangler.toml): clears the old registers that departments asked to have cleared.
+  async scheduled(event, env, cx) { cx.waitUntil(hourly(env)); },
 };
