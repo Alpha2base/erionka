@@ -18,7 +18,7 @@ export async function ownerConsole(ctx) {
   if (!isOwner(env, person)) throw new HttpError(403, 'Owner console: only the platform owner can open this.');
   if (request.method === 'POST') {
     const f = await form(request);
-    if (['ask', 'read'].includes(f.action)) return usagePost(ctx, f);
+    if (['ask', 'read', 'test-email'].includes(f.action)) return usagePost(ctx, f);
     const acc = await env.DB.prepare('SELECT * FROM accounts WHERE id = ?').bind(f.account_id).first();
     if (!acc) return redirect('/owner?msg=' + encodeURIComponent('Error: account not found.'));
     if (f.action === 'verify') {

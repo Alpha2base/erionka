@@ -1,7 +1,7 @@
 // The owner's Usage tab: today's use of the free plan, notices, and each department's backup.
 
 import { html, redirect, nowIso, fmtDate } from './util.js';
-import { LIMITS, STEPS, percents, dailyPercent, startRound } from './usage.js';
+import { emailOwners, LIMITS, STEPS, percents, dailyPercent, startRound } from './usage.js';
 import { waNumber } from './notify.js';
 
 export async function ownerNotices(env, all = false) {
@@ -15,6 +15,10 @@ export async function ownerNotices(env, all = false) {
 export async function usagePost(ctx, f) {
   const { env, meter } = ctx, back = (m) => redirect(`/owner?tab=usage&msg=${encodeURIComponent(m)}`);
   if (f.action === 'read') { await env.DB.prepare('UPDATE owner_notices SET read_at = ? WHERE read_at IS NULL').bind(nowIso()).run(); return back('Notices marked as read.'); }
+  if (f.action === 'test-email') {
+    const n = await emailOwners(env, 'This is a test. Notices about usage and backups will arrive like this.');
+    return back(n ? `Test email sent to ${n} owner ${n === 1 ? 'address' : 'addresses'}.` : 'Error: no email was sent. Each owner address must be verified in Cloudflare (Email Routing, Destination addresses).');
+  }
   if (!meter) return back('Error: the free-plan cap is off (FREE_PLAN), so departments cannot be asked.');
   await startRound(env, meter.state, 'You asked for backups');
   return back('Every department must now save its backup.');
@@ -36,6 +40,7 @@ export async function usagePanel(ctx) {
     <p><b>${day >= STEPS.checkins ? 'Only class check-ins are open.' : day >= STEPS.rest ? 'Reports, imports and backups are resting.' : 'Everything is open.'}</b> <span class="muted">Daily figures start again at 00:00 UTC. At ${STEPS.rest}% reports, imports and backups rest; at ${STEPS.checkins}% only class check-ins stay open; at ${STEPS.stop}% the site rests. Counts can lag by a minute.</span></p>`
     : html`<p class="note">The free-plan cap is off (FREE_PLAN in wrangler.toml).</p>`}
     <h2>Notices</h2>${await ownerNotices(env, true)}
+    ${env.EMAIL ? html`<form method="post" action="/owner"><p><button class="quiet" name="action" value="test-email">Send a test email</button> <span class="muted small">Notices are also emailed to owner addresses verified in Cloudflare.</span></p></form>` : ''}
     <h2>Department backups</h2>
     <p class="muted">Storage does not start again each day. At 70% every department is asked for its backup by itself. ${round ? `Last asked: ${fmtDate(round.slice(0, 10))}.` : ''}</p>
     <form method="post" action="/owner"><p><button name="action" value="ask">Ask every department now</button> <span class="muted small">Heads and administrators must save a backup before opening other management pages. Running classes still works.</span></p></form>
