@@ -158,3 +158,17 @@ test('the owner can ask every department; nothing is asked while the cap is off'
   assert.match(await (await s.call('owner', '/owner?tab=usage')).text(), /Must save a backup[\s\S]+mailto:/);
   assert.ok(DEPT_TABLES.length > 10);
 });
+
+test('notices are emailed to the owners; an address that is refused stops nothing', async () => {
+  const s = await site(), sent = [];
+  Object.assign(s.env, { MAIN_HOST: 'x.example', OWNER_EMAILS: 'owner@example.com, second@example.com', EMAIL: { send: async (m) => { if (m.to.startsWith('second')) throw Object.assign(new Error('no'), { code: 'E_RECIPIENT_PLAN_RESTRICTED' }); sent.push(m); } } });
+  s.use({ reads: 3.6e6 });
+  await s.call('hod', '/a/dept-a'); await s.call('hod', '/a/dept-a');
+  assert.deepEqual([sent.length, sent[0].to, sent[0].from.email], [1, 'owner@example.com', 'notices@x.example']);
+  assert.match(sent[0].text, /70% used[\s\S]+https:\/\/x\.example\/owner\?tab=usage/);
+  await s.call('owner', '/owner', { action: 'ask' }, true);
+  assert.deepEqual([sent.length, s.n('owner_notices')], [2, 2]);
+  assert.match(decodeURIComponent((await s.call('owner', '/owner', { action: 'test-email' }, true)).headers.get('location')), /sent to 1 owner address/);
+  assert.equal((await s.call('hod', '/owner', { action: 'test-email' }, true)).status, 403);
+  assert.equal(sent.length, 3);
+});

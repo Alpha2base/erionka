@@ -94,7 +94,19 @@ export async function meter(env, { state = env.USAGE_STATE || shared } = {}) {
   };
 }
 
-export const tellOwner = (env, body, link = '/owner?tab=usage') => env.DB.prepare('INSERT INTO owner_notices (body, link, created_at) VALUES (?, ?, ?)').bind(body, link, nowIso()).run();
+// Sends a notice to each owner's inbox too. Cloudflare's free plan delivers only to addresses verified in the account
+// (Email Routing › Destination addresses); one that is not verified is skipped. The notice on the site is always there.
+export async function emailOwners(env, body, link = '/owner?tab=usage') {
+  if (!env.EMAIL || !env.MAIN_HOST) return 0;
+  const owners = String(env.OWNER_EMAILS || '').split(',').map((s) => s.trim()).filter(Boolean);
+  const sent = await Promise.allSettled(owners.map(async (to) => env.EMAIL.send({ to, from: { email: `notices@${env.MAIN_HOST}`, name: 'Erionka' }, subject: 'Erionka notice', text: `${body}\n\nhttps://${env.MAIN_HOST}${link}\n` })));
+  for (const r of sent) if (r.status === 'rejected') console.warn('Owner email not sent:', r.reason?.code || 'error');   // never the address
+  return sent.filter((r) => r.status === 'fulfilled').length;
+}
+export async function tellOwner(env, body, link = '/owner?tab=usage') {
+  await env.DB.prepare('INSERT INTO owner_notices (body, link, created_at) VALUES (?, ?, ?)').bind(body, link, nowIso()).run();
+  await emailOwners(env, body, link);
+}
 
 // Tells the owner once per step each day, and asks departments for their backups when storage fills up.
 async function tell(env, row, s) {
@@ -111,12 +123,10 @@ export async function startRound(env, s, why) {
   const r = await env.DB.prepare("INSERT INTO settings (key, value) VALUES ('export_round', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value WHERE value < ?").bind(at, before).run();
   if (!r.meta.changes) return;   // another copy of the Worker has just done it
   if (s) s.round = at;
-  await env.DB.batch([
-    env.DB.prepare(`INSERT INTO notifications (account_id, person_id, kind, body, link, created_at)
+  await env.DB.prepare(`INSERT INTO notifications (account_id, person_id, kind, body, link, created_at)
       SELECT DISTINCT r.account_id, r.person_id, 'backup', 'Save your department’s backup now. Other management pages open again once it is saved.', '/a/' || a.slug || '/backup', ?
-      FROM accounts a JOIN roles r ON r.account_id = a.id AND r.role IN ('admin', 'hod') WHERE a.demo = 0`).bind(at),
-    env.DB.prepare('INSERT INTO owner_notices (body, link, created_at) VALUES (?, ?, ?)').bind(`${why}. Every department was asked to save its backup. See who has not, and save it for them.`, '/owner?tab=usage', at),
-  ]);
+      FROM accounts a JOIN roles r ON r.account_id = a.id AND r.role IN ('admin', 'hod') WHERE a.demo = 0`).bind(at).run();
+  await tellOwner(env, `${why}. Every department was asked to save its backup. See who has not, and save it for them.`);
 }
 
 // This department still owes a backup in the current round.

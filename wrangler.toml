@@ -21,6 +21,10 @@ DEMO_MODE = "owner"       # /demo (made-up people in a sample department) opens 
 # a value here would overwrite the dashboard one on every deploy.
 # GOOGLE_CLIENT_ID is set in the dashboard; GOOGLE_CLIENT_SECRET as a secret. See docs/SETUP.md.
 
+# Emails the owner's notices (src/usage.js). The free plan delivers only to addresses verified in Cloudflare.
+[[send_email]]
+name = "EMAIL"
+
 [[d1_databases]]
 binding = "DB"
 database_name = "erionka"
