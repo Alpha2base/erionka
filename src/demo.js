@@ -322,6 +322,7 @@ export async function demoSignIn(ctx) {
   await ensureCoordinator(env);
   await ensureDemoAttendance(env);
   await ensureDemoRecords(env);
+  await env.DB.prepare('INSERT OR IGNORE INTO consents (account_id, person_id, at) SELECT DISTINCT account_id, person_id, ? FROM roles WHERE account_id = ?').bind(nowIso(), DEMO_ACCOUNT).run();
   let id;
   if (as === 'newstudent') {
     // A fresh demo person with no department yet, to try first-scan registration.

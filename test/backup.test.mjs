@@ -38,7 +38,7 @@ and a new line', 'department', 'J', '${at}'); INSERT INTO people (id, email, nam
 test('every table is in the backup, except the ones named as left out', async () => {
   const { env } = await site();
   const all = env.DB.raw.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all().map((r) => r.name);
-  assert.deepEqual(all.filter((t) => !TABLES.includes(t)), ['checkin_nonces', 'usage_days', 'owner_notices']);
+  assert.deepEqual(all.filter((t) => !TABLES.includes(t)), ['checkin_nonces', 'usage_days', 'owner_notices', 'tries']);
 });
 
 test('only the owner can download or upload; a department head or stranger cannot', async () => {

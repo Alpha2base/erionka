@@ -8,6 +8,7 @@ import { generateRegistrationOptions, verifyRegistrationResponse, verifyAuthenti
 import { html, form, json, redirect, nowIso, fmtDate, HttpError } from './util.js';
 import { page } from './layout.js';
 import { audit, TAUGHT_BY } from './data.js';
+import { hasConsent } from './consent.js';
 import { notify, notifyMany } from './notify.js';
 import { signValue, readValue, getCookie, deviceOf, newDevice, deviceCookie, safeNext } from './auth.js';
 import { tzOf, localDate } from './tz.js';
@@ -108,7 +109,7 @@ export const nonceStmt = (env, nonce, personId, meetingId, at) => env.DB.prepare
 
 // ---------------------------------------------------------------- the student's page: /me/passkey
 
-const studentAccounts = async (env, personId) => (await env.DB.prepare("SELECT DISTINCT a.id, a.name, a.slug, a.passkey_mode, a.timezone FROM roles r JOIN accounts a ON a.id = r.account_id WHERE r.person_id = ? AND r.role = 'student' ORDER BY a.name").bind(personId).all()).results;
+const studentAccounts = async (env, personId) => (await env.DB.prepare("SELECT DISTINCT a.id, a.name, a.slug, a.passkey_mode, a.timezone, EXISTS (SELECT 1 FROM consents k WHERE k.account_id = a.id AND k.person_id = r.person_id) AS accepted FROM roles r JOIN accounts a ON a.id = r.account_id WHERE r.person_id = ? AND r.role = 'student' ORDER BY a.name").bind(personId).all()).results;
 
 export async function phonePage(ctx) {
   const { env, person, request, url } = ctx;
@@ -130,7 +131,9 @@ export async function phonePage(ctx) {
     }
     if (f.action === 'change') {
       const reason = String(f.reason || '').slice(0, 300);
-      const acc = accounts.find((a) => a.id === f.account) || accounts[0];
+      const mine = accounts.filter((a) => a.accepted);   // only a department the student accepted may decide
+      const acc = mine.find((a) => a.id === f.account) || mine[0];
+      if (!acc) return back('Error: accept your department on My page first.');
       const st = await phoneState(env, person.id);
       if (!st.passkey) return back('Error: no phone is secured yet, so there is nothing to change.');
       if (st.request) return back('Error: you already asked. Your department has your request.');
@@ -159,18 +162,18 @@ export async function phonePage(ctx) {
       ${st.waiting ? html`<div class="note">Your phone change was approved. You can secure your new phone from ${fmtDate(localDate(st.waiting, tz))}. Until then, ask your lecturers to mark you by hand.</div>`
         : st.request ? html`<div class="note">Your request to change phone is with your lecturers and department. Keep using this phone until one of them decides.</div>`
         : html`<details class="addev"><summary class="btn quiet">I have a new phone</summary><form class="box" method="post"><input type="hidden" name="action" value="change">
-          ${accounts.length > 1 ? html`<label>Department<select name="account">${accounts.map((a) => html`<option value="${a.id}">${a.name}</option>`)}</select></label>` : ''}
+          ${accounts.filter((a) => a.accepted).length > 1 ? html`<label>Department<select name="account">${accounts.filter((a) => a.accepted).map((a) => html`<option value="${a.id}">${a.name}</option>`)}</select></label>` : ''}
           <label>Why are you changing phone?<textarea name="reason" rows="3" required minlength="5" maxlength="300"></textarea></label>
           <p class="muted small">A lecturer of one of your courses, or your department, decides. After approval there is a ${WAIT_DAYS}-day wait before you can secure the new phone. For a lost or stolen phone, see one of them: they can waive the wait.</p>
           <button>Ask to change phone</button></form></details>`}`
     : html`<p>Check in by scanning, then unlocking your phone the way you always do: fingerprint, face or PIN. Nobody else can check in as you.</p>
-      <div class="card"><button class="big" id="enrol" data-next="${next || '/me/passkey?msg=' + encodeURIComponent('This phone is secured.')}">Secure this phone</button>
+      <div class="card"><button class="big" id="enrol" data-next="${next || '/me/passkey?done=1'}">Secure this phone</button>
         <p id="pk-note" class="muted" role="status">Do this on your own phone. You can secure one phone only.</p>
         <div id="pk-help" hidden><h3>Set a screen lock first</h3><p>Your phone needs a fingerprint, face or PIN lock. Then come back here and try again.</p>
           <ul><li><b>Android:</b> Settings › Security › Screen lock. Choose PIN, then add a fingerprint if you like.</li><li><b>iPhone:</b> Settings › Face ID (or Touch ID) &amp; Passcode › Turn Passcode On.</li></ul>
           <form method="post"><input type="hidden" name="action" value="unsupported"><button class="quiet">My phone still cannot do this</button></form></div></div>`}
     <p class="muted small">Your fingerprint and face never leave your phone and are never sent to Erionka. We keep a public key, a name for the phone and dates. <a href="/privacy">Privacy</a></p>`;
-  return page({ title: 'Your check-in phone', person, body, flash: url.searchParams.get('msg') || '', scripts: passkeyScripts });
+  return page({ title: 'Your check-in phone', person, body, flash: url.searchParams.get('msg') || (url.searchParams.get('done') && pk ? 'This phone is secured.' : ''), scripts: passkeyScripts });
 }
 
 const regCookie = (request, value, age = REG_MS / 1000) => `${REG_COOKIE}=${value}; Path=/me/passkey; HttpOnly; SameSite=Lax; Max-Age=${age}${new URL(request.url).protocol === 'https:' ? '; Secure' : ''}`;
@@ -243,6 +246,8 @@ export const activateDevice = (env, personId, device, label, at) => [
 
 // ---------------------------------------------------------------- the department's page: /a/<slug>/phones
 
+const notAccepted = (name) => `${name} has not accepted this department yet, so you cannot see or change their phone. Ask them to open My page and press Accept.`;
+
 export async function phonesPage(ctx) {
   const { env, account, access, person, request, url } = ctx;
   need(access.manage || access.lecturer, 'Only lecturers, an administrator or the Head of Department can manage phones.');
@@ -255,6 +260,7 @@ export async function phonesPage(ctx) {
     const f = await form(request);
     const st = await env.DB.prepare('SELECT p.id, p.name FROM students s JOIN people p ON p.id = s.person_id WHERE s.account_id = ? AND s.person_id = ? AND ' + scope).bind(account.id, String(f.person || ''), ...scopeArgs).first();
     if (!st) throw new HttpError(404, access.manage ? 'Student not found in this account.' : 'This student is not on a course you teach.');
+    if (!(await hasConsent(env, account.id, st.id))) return back('Error: ' + notAccepted(st.name));
     const { passkey, request: rq } = await phoneState(env, st.id);
     // A student of two departments is decided by the one they asked, unless the wait is waived.
     const mine = rq && rq.account_id === account.id;
@@ -293,6 +299,7 @@ export async function phonesPage(ctx) {
   if (student) {
     const s = await env.DB.prepare('SELECT p.id, p.name, p.passkey_unsupported, s.matric FROM students s JOIN people p ON p.id = s.person_id WHERE s.account_id = ? AND s.person_id = ? AND ' + scope).bind(account.id, student, ...scopeArgs).first();
     if (!s) throw new HttpError(404, access.manage ? 'Student not found in this account.' : 'This student is not on a course you teach.');
+    if (!(await hasConsent(env, account.id, s.id))) return page({ title: 'Phones', person, account, access, active: '/phones', body: html`<p class="crumbs"><a href="/a/${account.slug}/phones">Phones</a></p><h1>${s.name}</h1><div class="note">${notAccepted(s.name)}</div>` });
     const st = await phoneState(env, s.id);
     const [keys, reqs] = await env.DB.batch([
       env.DB.prepare('SELECT k.*, r.name AS by_name FROM passkeys k LEFT JOIN people r ON r.id = k.revoked_by WHERE k.person_id = ? ORDER BY k.id DESC LIMIT 20').bind(s.id),
@@ -307,8 +314,8 @@ export async function phonesPage(ctx) {
   const like = `%${q.replace(/[%_\\]/g, (c) => '\\' + c)}%`;
   const [open, list, counts] = await env.DB.batch([
     env.DB.prepare(`SELECT q.*, p.name, s.matric, k.device_label FROM phone_requests q JOIN people p ON p.id = q.person_id ${access.manage ? 'LEFT ' : ''}JOIN students s ON s.person_id = q.person_id AND s.account_id = q.account_id LEFT JOIN passkeys k ON k.person_id = q.person_id AND k.status = 'active' WHERE q.account_id = ? AND (q.decision IS NULL OR (q.decision = 'approved' AND q.effective_at > ?)) AND ${scope} ORDER BY q.requested_at`).bind(account.id, now, ...scopeArgs),
-    env.DB.prepare("SELECT p.id, p.name, p.passkey_unsupported, s.matric, k.device_label, k.last_used_at, k.backed_up FROM students s JOIN people p ON p.id = s.person_id LEFT JOIN passkeys k ON k.person_id = p.id AND k.status = 'active' WHERE s.account_id = ? AND (p.name LIKE ? ESCAPE '\\' OR s.matric LIKE ? ESCAPE '\\') AND " + scope + ' ORDER BY s.matric LIMIT 100').bind(account.id, like, like, ...scopeArgs),
-    env.DB.prepare("SELECT COUNT(*) AS n, COUNT(k.id) AS secured FROM students s LEFT JOIN passkeys k ON k.person_id = s.person_id AND k.status = 'active' WHERE s.account_id = ? AND " + scope).bind(account.id, ...scopeArgs),
+    env.DB.prepare("SELECT p.id, p.name, p.passkey_unsupported, s.matric, EXISTS (SELECT 1 FROM consents co WHERE co.account_id = s.account_id AND co.person_id = s.person_id) AS accepted, k.device_label, k.last_used_at, k.backed_up FROM students s JOIN people p ON p.id = s.person_id LEFT JOIN passkeys k ON k.person_id = p.id AND k.status = 'active' AND EXISTS (SELECT 1 FROM consents co WHERE co.account_id = s.account_id AND co.person_id = s.person_id) WHERE s.account_id = ? AND (p.name LIKE ? ESCAPE '\\' OR s.matric LIKE ? ESCAPE '\\') AND " + scope + ' ORDER BY s.matric LIMIT 100').bind(account.id, like, like, ...scopeArgs),
+    env.DB.prepare("SELECT COUNT(*) AS n, COUNT(k.id) AS secured FROM students s LEFT JOIN passkeys k ON k.person_id = s.person_id AND k.status = 'active' AND EXISTS (SELECT 1 FROM consents co WHERE co.account_id = s.account_id AND co.person_id = s.person_id) WHERE s.account_id = ? AND " + scope).bind(account.id, ...scopeArgs),
   ]);
   const c = counts.results[0];
   return page({ title: 'Phones', person, account, access, active: '/phones', flash: url.searchParams.get('msg') || '', body: html`<h1>Phones</h1>
@@ -317,6 +324,6 @@ export async function phonesPage(ctx) {
     <h2>Phone changes</h2>${open.results.length ? html`<table><tr><th>Student</th><th>Reason</th><th><span class="vh">Actions</span></th></tr>${open.results.map((r) => html`<tr><td><a href="?student=${r.person_id}">${r.name}</a><br><small class="muted">${r.matric || ''} · ${r.device_label || ''}</small></td><td>${r.reason}</td>
       <td>${r.decision ? html`<p>New phone from ${d(r.effective_at)}</p>` : html`<form method="post"><input type="hidden" name="person" value="${r.person_id}"><button name="action" value="approve">Approve (${WAIT_DAYS}-day wait)</button> <button class="quiet" name="action" value="reject">Reject</button></form>`}${waive(r.person_id)}</td></tr>`)}</table>` : html`<p class="muted">None waiting.</p>`}
     <h2>Students</h2><form class="filter" method="get"><label>Find a student <input name="q" value="${q}" placeholder="Name or matric"></label> <button class="quiet">Find</button></form>
-    <table><tr><th>Matric</th><th>Name</th><th>Phone</th><th>Last used</th></tr>${list.results.map((s) => html`<tr><td>${s.matric}</td><td><a href="?student=${s.id}">${s.name}</a></td><td>${s.device_label ? html`${s.device_label}${s.backed_up ? html` <span class="tag">synced</span>` : ''}` : html`<span class="muted">${s.passkey_unsupported ? 'Cannot be secured' : 'Not secured'}</span>`}</td><td>${d(s.last_used_at)}</td></tr>`)}</table>
+    <table><tr><th>Matric</th><th>Name</th><th>Phone</th><th>Last used</th></tr>${list.results.map((s) => html`<tr><td>${s.matric}</td><td><a href="?student=${s.id}">${s.name}</a></td><td>${s.device_label ? html`${s.device_label}${s.backed_up ? html` <span class="tag">synced</span>` : ''}` : html`<span class="muted">${!s.accepted ? 'Not accepted yet' : s.passkey_unsupported ? 'Cannot be secured' : 'Not secured'}</span>`}</td><td>${d(s.last_used_at)}</td></tr>`)}</table>
     ${list.results.length === 100 ? html`<p class="muted">Showing the first 100. Search to find others.</p>` : ''}` });
 }

@@ -35,7 +35,7 @@ With `DEMO_MODE = "owner"` (the default) only the site owner (`OWNER_EMAILS`) ca
 - One Cloudflare Worker (`src/index.js`) serves every account and role; one D1 database holds the records, every row tagged with its account.
 - Files (later modules) stay in each account's own Google Drive; the platform stores links only.
 - The app installs on a phone from the browser and keeps check-ins on the phone when there is no connection.
-- Address: erionka.com (`MAIN_HOST` in `wrangler.toml`). The free `workers.dev` address goes to it.
+- Address: erionka.com (`MAIN_HOST` in `wrangler.toml`). The free `workers.dev` address is switched off (`workers_dev` in `wrangler.toml`), because it would go round the firewall.
 
 ## Develop
 

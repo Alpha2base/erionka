@@ -107,6 +107,7 @@ export const APP_JS = `
     (function step() {
       var left = Math.max(0, Math.round((ends - Date.now()) / 1000));
       out.textContent = Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0');
+      if (cd.hasAttribute('data-last-hour')) cd.style.display = left > 3600 ? 'none' : '';
       if (left <= 60) cd.classList.add('low');
       if (left > 0) { setTimeout(step, 1000); return; }
       var quiz = document.getElementById('quiz');

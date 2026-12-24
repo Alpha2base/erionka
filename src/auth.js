@@ -78,7 +78,8 @@ export async function signSession(env, personId, now = Date.now()) {
   return `${body}.${await hmac(await sessionSecret(env), body)}`;
 }
 
-export async function readSession(env, token, now = Date.now()) {
+// The session's contents, or null. `since` is when it started.
+async function openSession(env, token, now = Date.now()) {
   if (!token || !token.includes('.')) return null;
   const [body, sig] = token.split('.');
   const good = await hmac(await sessionSecret(env), body);
@@ -86,8 +87,9 @@ export async function readSession(env, token, now = Date.now()) {
   let data;
   try { data = JSON.parse(fromB64urlText(body)); } catch { return null; }
   if (!data.pid || typeof data.exp !== 'number' || data.exp < now) return null;
-  return data.pid;
+  return { pid: data.pid, since: data.exp - SESSION_DAYS * 864e5 };
 }
+export const readSession = async (env, token, now) => (await openSession(env, token, now))?.pid ?? null;
 
 export function getCookie(request, name) {
   const all = request.headers.get('cookie') || '';
@@ -103,9 +105,31 @@ export const sessionCookie = (request, token) => `${COOKIE}=${token}; Path=/; Ht
 export const clearCookie = (request, name = COOKIE) => `${name}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secureFlag(request)}`;
 
 export async function currentPerson(request, env) {
-  const pid = await readSession(env, getCookie(request, COOKIE));
-  if (!pid) return null;
-  return env.DB.prepare('SELECT id, email, name, picture, phone, whatsapp, notify_via FROM people WHERE id = ?').bind(pid).first();
+  const s = await openSession(env, getCookie(request, COOKIE));
+  if (!s) return null;
+  const p = await env.DB.prepare('SELECT id, email, name, picture, phone, whatsapp, notify_via, sessions_from FROM people WHERE id = ?').bind(s.pid).first();
+  return p && s.since >= (p.sessions_from || 0) ? p : null;
+}
+
+// Signing out ends every session of this person, on every device. Shared demo people are left alone.
+export async function endSessions(env, people, now = Date.now()) {
+  const ids = people.filter((p) => p && !isDemoPerson(p)).map((p) => p.id);
+  if (ids.length) await env.DB.prepare('UPDATE people SET sessions_from = ? WHERE id IN (SELECT value FROM json_each(?))').bind(now, JSON.stringify(ids)).run();
+}
+
+// ---- Messages shown after an action travel in the address (?msg=). Each is signed for the person it was made for,
+// so a link from someone else cannot put words in the site's mouth. Unsigned messages are not shown.
+const messageKey = async (env, personId, msg) => (await hmac(await sessionSecret(env), `m:${personId || ''}:${msg}`)).slice(0, 22);
+export async function signMessage(env, personId, location, origin) {
+  const msg = new URL(location, origin).searchParams.get('msg');
+  if (!msg) return location;
+  const [path, hash] = location.split('#');
+  return `${path}&mk=${await messageKey(env, personId, msg)}${hash === undefined ? '' : '#' + hash}`;
+}
+export async function checkMessage(env, personId, url) {
+  const msg = url.searchParams.get('msg');
+  if (msg && !timingSafeEqual(url.searchParams.get('mk') || '', await messageKey(env, personId, msg))) url.searchParams.delete('msg');
+  url.searchParams.delete('mk');
 }
 
 export function isOwner(env, person) {
@@ -126,8 +150,8 @@ export async function ownerBehind(env, request, person) {
   if (isOwner(env, person)) return person;
   const pass = await readValue(env, getCookie(request, DEMO_COOKIE));
   if (!pass?.owner) return null;
-  const p = await env.DB.prepare('SELECT id, email, name FROM people WHERE id = ?').bind(pass.owner).first();
-  return isOwner(env, p) ? p : null;
+  const p = await env.DB.prepare('SELECT id, email, name, sessions_from FROM people WHERE id = ?').bind(pass.owner).first();
+  return isOwner(env, p) && pass.exp - SESSION_DAYS * 864e5 >= (p.sessions_from || 0) ? p : null;
 }
 export async function demoAllowed(env, request, person) {
   if (env.DEMO_MODE === '1') return true;
@@ -189,7 +213,7 @@ export async function finishGoogle(request, env) {
   const infoRes = await fetch('https://openidconnect.googleapis.com/v1/userinfo', { headers: { authorization: `Bearer ${tokens.access_token}` } });
   if (!infoRes.ok) throw new HttpError(502, 'Could not read your Google profile.');
   const info = await infoRes.json();
-  if (!info.email || info.email_verified === false) throw new HttpError(403, 'Your Google email address is not verified.');
+  if (!info.email || ![true, 'true'].includes(info.email_verified)) throw new HttpError(403, 'Your Google email address is not verified.');
   const pid = await upsertPerson(env, { email: info.email, name: info.name, picture: info.picture });
   let next = '/me';
   try { next = safeNext(fromB64urlText(nextB64 || '')); } catch { /* keep /me */ }
@@ -199,8 +223,11 @@ export async function finishGoogle(request, env) {
   return new Response(null, { status: 303, headers });
 }
 
-// Only same-site paths, never another host.
+// Only same-site paths, never another host. Browsers drop tabs and line breaks from an address and read "\\" as "/",
+// so any of those is refused, and the rest is resolved the way a browser does.
 export function safeNext(n) {
   const s = String(n || '');
-  return s.startsWith('/') && !s.startsWith('//') && !s.startsWith('/\\') ? s : '/me';
+  if (!s.startsWith('/') || /[\u0000-\u0020\u007f\\]/.test(s)) return '/me';
+  const home = 'https://erionka.invalid';
+  try { return new URL(s, home).origin === home ? s : '/me'; } catch { return '/me'; }
 }

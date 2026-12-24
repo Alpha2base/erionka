@@ -105,26 +105,25 @@ test('lecturer opens check-in; registered student checks in once; others are ref
   assert.equal(row.offline, 0);
 });
 
-test('offline check-in: accepted later the same day if made while the code was open', async () => {
+test('typed code without a phone unlock: refused after check-in closes, whatever time the phone claims', async () => {
   const { env, req, demoLogin } = setup();
   await demoLogin('student');
   const opened = new Date(Date.now() - 3 * 3600e3);
   await env.DB.prepare("INSERT INTO meetings (id, account_id, course_id, code, opens_at, closes_at, created_by, created_at) VALUES (8000, 'demo-account', 9203, 'OFF123', ?, ?, 'demo-lecturer', ?)")
     .bind(opened.toISOString(), new Date(opened.getTime() + 15 * 60e3).toISOString(), opened.toISOString()).run();
   const late = await req('/api/checkin', { method: 'POST', as: 'student', body: { code: 'OFF123', at: new Date(opened.getTime() + 5 * 60e3).toISOString() } });
-  assert.deepEqual(JSON.parse(late.text), { ok: true, course: 'CSC 301', already: false });
-  const row = await env.DB.prepare("SELECT offline FROM checkins WHERE meeting_id = 8000").first();
-  assert.equal(row.offline, 1);
+  assert.match(JSON.parse(late.text).error, /not open/);
+  assert.equal(await env.DB.prepare('SELECT 1 FROM checkins WHERE meeting_id = 8000').first(), null);
   const tooLate = await req('/api/checkin', { method: 'POST', as: 'student', body: { code: 'OFF123', at: new Date(opened.getTime() + 60 * 60e3).toISOString() } });
   assert.equal(JSON.parse(tooLate.text).ok, false, 'made after the code closed');
   const future = await req('/api/checkin', { method: 'POST', as: 'student', body: { code: 'OFF123', at: new Date(Date.now() + 3600e3).toISOString() } });
-  assert.match(JSON.parse(future.text).error, /clock is ahead/);
+  assert.equal(JSON.parse(future.text).ok, false);
   assert.equal((await req('/api/checkin', { method: 'POST', body: { code: 'OFF123' } })).status, 401);
 });
 
 test('open an account, join with the code, approve, and the 50-student cap', async () => {
   const { env, req, realLogin } = setup();
-  await realLogin('hod', 'hod@unilag.edu.ng', 'Dr Real HOD');
+  await realLogin('hod', 'hod@example.com', 'Dr Real HOD');
   const r = await req('/new', { method: 'POST', as: 'hod', form: { kind: 'department', name: 'Department of Physics', institution: 'University of Lagos', email_domain: 'unilag.edu.ng', i_am_hod: '1' } });
   assert.equal(r.status, 303);
   assert.match(r.location, /^\/a\/department-of-physics-university-of-lagos\?/);
@@ -134,7 +133,7 @@ test('open an account, join with the code, approve, and the 50-student cap', asy
   const roles = await env.DB.prepare('SELECT role FROM roles WHERE account_id = ? ORDER BY role').bind(acc.id).all();
   assert.deepEqual(roles.results.map((x) => x.role), ['admin', 'hod']);
 
-  await realLogin('stu', 'ade@student.unilag.edu.ng', 'Ade Student');
+  await realLogin('stu', 'ade@example.com', 'Ade Student');
   const j = await req('/join', { method: 'POST', as: 'stu', form: { code: acc.join_code, role: 'student', matric: 'PHY/2025/001', level: '100' } });
   assert.match(msg(j), /Request sent to Department of Physics/);
   const peoplePage = await req(`/a/${acc.slug}/people`, { as: 'hod' });

@@ -1,4 +1,5 @@
-# Test on every push and pull request; deploy to Cloudflare (workers.dev) on every push to main.
+# Test on every push and pull request; deploy to Cloudflare on every push to main. This is the only way the site is published.
+# Actions are pinned to exact commits, and wrangler to the version in package-lock.json.
 # Needs two repository secrets: CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID (see docs/SETUP.md).
 name: Test and deploy
 on:
@@ -15,8 +16,8 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5.1.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444   # v5.0.0
         with:
           node-version: 22
       - run: npm ci --omit=dev
@@ -26,8 +27,8 @@ jobs:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09   # v5.1.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444   # v5.0.0
         with:
           node-version: 22
       - name: Check the Cloudflare secrets are set
@@ -50,7 +51,7 @@ jobs:
         run: |
           export CLOUDFLARE_API_TOKEN="$(printf '%s' "$RAW_TOKEN" | tr -d '[:space:]')"
           export CLOUDFLARE_ACCOUNT_ID="$(printf '%s' "$RAW_ACCOUNT" | tr -d '[:space:]')"
-          W="npx --yes wrangler@4"
+          W="npx --no-install wrangler"
           ID="$($W d1 list --json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s.slice(s.indexOf("[")));const d=j.find(x=>x.name==="erionka");process.stdout.write(d?d.uuid:"")})')"
           if [ -z "$ID" ]; then
             echo "Creating the erionka database (Western Europe, nearest to Nigeria)"

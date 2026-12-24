@@ -1,6 +1,7 @@
 // Pages inside one account: overview, semester dates, courses and their teams, timetable, people, check-in codes.
 // The calendar is in calendar.js; assessments and materials in teaching.js; reports in reports.js.
 
+import { alreadyHere, consentStmt } from './consent.js';
 import { openQr } from './qr.js';
 import { html, raw, form, redirect, nowIso, isIsoDate, fmtDate, parseTime, fmtTime, DAYS, shortCode, HttpError, randomId, parseLevel, levelInput, LEVEL_ERROR } from './util.js';
 import { page } from './layout.js';
@@ -483,6 +484,9 @@ export async function timetable(ctx) {
 export const canApprove = (access, role) => role === 'student' ? access.manage || access.lecturer
   : role === 'lecturer' ? access.manage : access.owner || access.has('admin');
 
+// Administrators and Heads of Department run the account, so only an administrator adds or removes them.
+const RUNS_IT = ['admin', 'hod'];
+
 export async function people(ctx) {
   const { env, account, access, request, person } = ctx;
   need(access.manage || access.lecturer, 'Only lecturers, HODs and administrators handle join requests.');
@@ -511,7 +515,11 @@ export async function people(ctx) {
           await env.DB.prepare('INSERT INTO students (account_id, person_id, matric, level) VALUES (?, ?, ?, ?)').bind(account.id, jr.person_id, jr.matric, jr.level).run();
         } catch { return back(ctx, '/people', `Error: matric number ${jr.matric} is already used in this account.`); }
       }
-      await env.DB.prepare('INSERT OR IGNORE INTO roles (person_id, account_id, role, scope, created_at) VALUES (?, ?, ?, ?, ?)').bind(jr.person_id, account.id, jr.role, '', nowIso()).run();
+      await env.DB.batch([
+        env.DB.prepare('INSERT OR IGNORE INTO roles (person_id, account_id, role, scope, created_at) VALUES (?, ?, ?, ?, ?)').bind(jr.person_id, account.id, jr.role, '', nowIso()),
+        consentStmt(env, account.id, jr.person_id),   // they asked to join
+        env.DB.prepare('DELETE FROM invites WHERE account_id = ? AND person_id = ? AND role = ?').bind(account.id, jr.person_id, jr.role),
+      ]);
       await env.DB.prepare("UPDATE join_requests SET status = 'approved', approved_by = ? WHERE id = ?").bind(person.id, jr.id).run();
       await audit(env, account.id, person.id, 'join.approve', `${jr.role} ${jr.person_id}`);
       return back(ctx, '/people', 'Approved.');
@@ -520,31 +528,51 @@ export async function people(ctx) {
     if (f.action === 'role') {
       const role = f.role;
       if (!['admin', 'hod', 'exam_officer', 'course_coordinator', 'level_adviser', 'lecturer'].includes(role)) return back(ctx, '/people', 'Error: choose a role.');
+      if (RUNS_IT.includes(role) && !canApprove(access, role)) return back(ctx, '/people', 'Error: only an administrator adds a Head of Department or an administrator.');
       const email = String(f.email || '').toLowerCase();
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return back(ctx, '/people', 'Error: enter an email address.');
+      if (role === 'level_adviser' && !parseLevel(f.level)) return back(ctx, '/people', LEVEL_ERROR);
+      const scope = role === 'level_adviser' ? String(parseLevel(f.level)) : '';
       const phone = /^\+?[\d\s()-]{7,20}$/.test(f.phone || '') ? f.phone : null;
       let p = await env.DB.prepare('SELECT id FROM people WHERE email = ?').bind(email).first();
       if (!p) {
         p = { id: randomId() };
         await env.DB.prepare('INSERT INTO people (id, email, name, phone, created_at) VALUES (?, ?, ?, ?, ?)').bind(p.id, email, f.name || email, phone, nowIso()).run();
+      } else if (p.id !== person.id && !(await alreadyHere(env, account.id, [p.id])).has(p.id)) {
+        // Someone who already uses Erionka decides for themselves (src/consent.js).
+        await env.DB.prepare('INSERT OR IGNORE INTO invites (account_id, person_id, role, scope, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)').bind(account.id, p.id, role, scope, person.id, nowIso()).run();
+        await audit(env, account.id, person.id, 'role.invite', `${role} ${email}`);
+        return back(ctx, '/people', `${email} already uses Erionka, so they must accept first. They will see it on My page.`);
       } else if (phone) await env.DB.prepare('UPDATE people SET phone = ? WHERE id = ? AND phone IS NULL').bind(phone, p.id).run();
-      if (role === 'level_adviser' && !parseLevel(f.level)) return back(ctx, '/people', LEVEL_ERROR);
-      const scope = role === 'level_adviser' ? String(parseLevel(f.level)) : '';
       await env.DB.prepare('INSERT OR IGNORE INTO roles (person_id, account_id, role, scope, created_at) VALUES (?, ?, ?, ?, ?)').bind(p.id, account.id, role, scope, nowIso()).run();
       await audit(env, account.id, person.id, 'role.add', `${role} ${email}`);
       return back(ctx, '/people', `${ROLE_LABELS[role]} added. They sign in with Google using ${email}.`);
     }
     if (f.action === 'remove') {
-      if (f.person_id === person.id && ['admin', 'hod'].includes(f.role)) return back(ctx, '/people', 'Error: you cannot remove your own management role.');
-      await env.DB.prepare('DELETE FROM roles WHERE id = ? AND account_id = ?').bind(Number(f.role_id), account.id).run();
+      const r = await env.DB.prepare("SELECT r.id, r.person_id, r.role, p.email FROM roles r JOIN people p ON p.id = r.person_id WHERE r.id = ? AND r.account_id = ? AND r.role != 'student'").bind(Number(f.role_id), account.id).first();
+      if (!r) return back(ctx, '/people', 'Error: that role was already removed.');
+      if (RUNS_IT.includes(r.role)) {
+        if (!canApprove(access, r.role)) return back(ctx, '/people', 'Error: only an administrator removes a Head of Department or an administrator.');
+        if (r.person_id === person.id) return back(ctx, '/people', 'Error: you cannot remove your own management role.');
+      }
+      // The last administrator stays: checked in the same statement, so two removals at once cannot leave none.
+      const gone = await env.DB.prepare("DELETE FROM roles WHERE id = ?1 AND account_id = ?2 AND (role != 'admin' OR (SELECT COUNT(*) FROM roles WHERE account_id = ?2 AND role = 'admin') > 1)").bind(r.id, account.id).run();
+      if (!gone.meta.changes) return back(ctx, '/people', 'Error: this is the only administrator. Add another one first.');
+      await audit(env, account.id, person.id, 'role.remove', `${r.role} ${r.email}`);
       return back(ctx, '/people', 'Role removed.');
+    }
+    if (f.action === 'uninvite') {
+      const i = await env.DB.prepare('DELETE FROM invites WHERE id = ? AND account_id = ?').bind(Number(f.invite_id), account.id).run();
+      if (i.meta.changes) await audit(env, account.id, person.id, 'role.uninvite', String(Number(f.invite_id)));
+      return back(ctx, '/people', 'Invitation cancelled.');
     }
     return back(ctx, '/people');
   }
   const { results: allPending } = await env.DB.prepare("SELECT j.*, p.name, p.email FROM join_requests j JOIN people p ON p.id = j.person_id WHERE j.account_id = ? AND j.status = 'pending' ORDER BY j.created_at").bind(account.id).all();
   const pending = allPending.filter((j) => access.manage || j.role === 'student');
-  const { results: staff } = access.manage ? await env.DB.prepare("SELECT r.id, r.role, r.scope, p.id AS person_id, p.name, p.email, p.phone FROM roles r JOIN people p ON p.id = r.person_id WHERE r.account_id = ? AND r.role != 'student' ORDER BY r.role, p.name").bind(account.id).all() : { results: [] };
+  const { results: staff } = access.manage ? await env.DB.prepare("SELECT r.id, r.role, r.scope, p.id AS person_id, p.name, p.email, CASE WHEN k.at IS NULL THEN NULL ELSE p.phone END AS phone, k.at AS accepted FROM roles r JOIN people p ON p.id = r.person_id LEFT JOIN consents k ON k.account_id = r.account_id AND k.person_id = p.id WHERE r.account_id = ? AND r.role != 'student' ORDER BY r.role, p.name").bind(account.id).all() : { results: [] };
   const { results: students } = await env.DB.prepare("SELECT s.matric, s.level, s.programme, p.name, p.email FROM students s JOIN people p ON p.id = s.person_id WHERE s.account_id = ? ORDER BY s.level, s.matric LIMIT 500").bind(account.id).all();
+  const { results: invited } = access.manage ? await env.DB.prepare('SELECT i.id, i.role, i.scope, i.matric, p.email FROM invites i JOIN people p ON p.id = i.person_id WHERE i.account_id = ? ORDER BY i.id LIMIT 500').bind(account.id).all() : { results: [] };
   const domainMatch = (email) => account.email_domain && email.toLowerCase().endsWith('@' + account.email_domain.toLowerCase());
   const asLabel = { student: 'Student', lecturer: 'Teacher (lecturer)', hod: 'Head of Department', admin: 'Administrator' };
   return view(ctx, 'People', '/people', html`<h1>People</h1><p>Join code: <strong>${account.join_code}</strong> · people enter it at <a href="/join">/join</a> and choose student, teacher, HOD or administrator.</p>
@@ -552,11 +580,12 @@ export async function people(ctx) {
     <p class="muted">${access.manage ? 'Lecturers approve students; the HOD or an administrator approves lecturers; only an administrator approves a new HOD or administrator.' : 'As a lecturer you approve students who ask to join.'}</p>
     ${pending.length ? html`<table><tr><th>Name</th><th>Email</th><th>As</th><th>Matric · level</th><th><span class="vh">Actions</span></th></tr>${pending.map((j) => html`<tr><td>${j.name}</td><td>${j.email}${domainMatch(j.email) ? html` <span class="tag">domain matches</span>` : ''}</td><td>${asLabel[j.role] || j.role}</td><td>${j.matric ? `${j.matric} · ${j.level}` : ''}</td>
       <td>${canApprove(access, j.role) ? html`<form class="inline" method="post"><input type="hidden" name="request_id" value="${j.id}"><button name="action" value="approve">Approve</button> <button class="quiet" name="action" value="reject">Reject</button></form>` : html`<span class="muted">An administrator approves this</span>`}</td></tr>`)}</table>` : html`<p class="muted">No requests waiting.</p>`}
-    ${access.manage ? html`<h2>Staff and roles</h2><table><tr><th>Name</th><th>Email</th><th>Phone</th><th>Role</th><th><span class="vh">Actions</span></th></tr>${staff.map((s) => html`<tr><td>${s.name}</td><td>${s.email}</td><td>${s.phone || ''}</td><td>${ROLE_LABELS[s.role]}${s.scope ? ` (${s.scope} level)` : ''}</td>
-      <td><form class="inline" method="post"><input type="hidden" name="role_id" value="${s.id}"><input type="hidden" name="person_id" value="${s.person_id}"><input type="hidden" name="role" value="${s.role}"><button class="quiet" name="action" value="remove">Remove</button></form></td></tr>`)}</table>
+    ${access.manage ? html`<h2>Staff and roles</h2><table><tr><th>Name</th><th>Email</th><th>Phone</th><th>Role</th><th><span class="vh">Actions</span></th></tr>${staff.map((s) => html`<tr><td>${s.name}</td><td>${s.email}</td><td>${s.accepted ? s.phone || '' : html`<span class="muted small">Not accepted yet</span>`}</td><td>${ROLE_LABELS[s.role]}${s.scope ? ` (${s.scope} level)` : ''}</td>
+      <td>${RUNS_IT.includes(s.role) && (!canApprove(access, s.role) || s.person_id === person.id) ? '' : html`<form class="inline" method="post"><input type="hidden" name="role_id" value="${s.id}"><button class="quiet" name="action" value="remove">Remove</button></form>`}</td></tr>`)}</table>
+    ${invited.length ? html`<h2>Waiting for them to accept</h2><p class="muted">These people already use Erionka. They see your invitation on My page.</p><table><tr><th>Email</th><th>As</th><th><span class="vh">Actions</span></th></tr>${invited.map((i) => html`<tr><td>${i.email}</td><td>${ROLE_LABELS[i.role]}${i.scope ? ` (${i.scope} level)` : ''}${i.matric ? ` · ${i.matric}` : ''}</td><td><form class="inline" method="post"><input type="hidden" name="invite_id" value="${i.id}"><button class="quiet" name="action" value="uninvite">Cancel</button></form></td></tr>`)}</table>` : ''}
     <h2>Add staff</h2><form class="box" method="post"><input type="hidden" name="action" value="role">
       <div class="row"><label>Email (their Google account)<input type="email" name="email" required></label><label>Name<input name="name"></label><label>Phone (optional)<input type="tel" name="phone" placeholder="+234 803 123 4567"></label></div>
-      <div class="row"><label>Role<select name="role"><option value="lecturer">Lecturer</option><option value="level_adviser">Level adviser</option><option value="exam_officer">Exam officer</option><option value="course_coordinator">Course coordinator</option><option value="hod">Head of Department</option><option value="admin">Account administrator</option></select></label>
+      <div class="row"><label>Role<select name="role"><option value="lecturer">Lecturer</option><option value="level_adviser">Level adviser</option><option value="exam_officer">Exam officer</option><option value="course_coordinator">Course coordinator</option>${canApprove(access, 'admin') ? html`<option value="hod">Head of Department</option><option value="admin">Account administrator</option>` : ''}</select></label>
       <label>Level (advisers only)${levelInput('level', '', { required: false })}</label></div><button>Add</button></form>` : ''}
     <h2>Students (${students.length})</h2>${access.manage ? html`<p class="muted small">To add many at once, <a href="/a/${account.slug}/import">import from Excel or CSV</a>.</p>` : ''}${students.length ? html`<table><tr><th>Matric</th><th>Name</th><th>Level</th><th>Programme</th><th>Email</th></tr>${students.map((s) => html`<tr><td>${s.matric}</td><td>${s.name}</td><td>${s.level}</td><td class="small">${s.programme || html`<span class="muted">not set</span>`}</td><td class="muted">${s.email}</td></tr>`)}</table>` : html`<p class="muted">No students yet. Share the join code.</p>`}
     ${access.manage && students.length ? html`<h2>Set students’ programme</h2><form class="box" method="post"><input type="hidden" name="action" value="programme">

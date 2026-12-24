@@ -16,6 +16,7 @@
 // Passkeys (passkey.js): a student who secured their phone unlocks it and the check-in is signed. Scanned with
 // no connection, the signed check-in waits on the phone and arrives later at /api/checkin (scanLater).
 
+import { consentStmt, hasConsent } from './consent.js';
 import { html, raw, nowIso, randomId, shortCode, form, json, redirect, HttpError, parseLevel, levelInput } from './util.js';
 import { page } from './layout.js';
 import { tzOf, tzShort, localTime } from './tz.js';
@@ -206,7 +207,7 @@ export async function liveStatus(ctx, mid) {
     env.DB.prepare('SELECT COUNT(*) AS n FROM checkins WHERE meeting_id = ?').bind(m.id),
     env.DB.prepare('SELECT p.name FROM checkins k JOIN people p ON p.id = k.person_id WHERE k.meeting_id = ? ORDER BY k.received_at DESC LIMIT 8').bind(m.id),
     env.DB.prepare(`SELECT d.id, d.person_id, d.created_at, p.name, s.matric FROM devices d JOIN people p ON p.id = d.person_id
-      JOIN students s ON s.person_id = d.person_id AND s.account_id = ? WHERE d.status = 'pending' ORDER BY d.created_at DESC LIMIT 20`).bind(account.id),
+      JOIN students s ON s.person_id = d.person_id AND s.account_id = ? JOIN consents k ON k.account_id = s.account_id AND k.person_id = s.person_id WHERE d.status = 'pending' ORDER BY d.created_at DESC LIMIT 20`).bind(account.id),
   ]);
   return json({
     present: count.results[0].n,
@@ -230,6 +231,7 @@ export async function decideDevice(ctx) {
   const f = await form(ctx.request);
   const student = await env.DB.prepare('SELECT s.person_id FROM students s WHERE s.account_id = ? AND s.person_id = ?').bind(account.id, String(f.person || '')).first();
   if (!student) throw new HttpError(404, 'Student not found in this account.');
+  if (!(await hasConsent(env, account.id, student.person_id))) return json({ ok: false, error: 'This student has not accepted the department yet. Ask them to open My page.' }, 403);
   const dev = await env.DB.prepare("SELECT id FROM devices WHERE id = ? AND person_id = ? AND status = 'pending'").bind(String(f.device || ''), student.person_id).first();
   if (!dev) return json({ ok: false, error: 'Already decided.' });
   const at = nowIso();
@@ -288,6 +290,8 @@ export async function done(ctx) {
     await env.DB.batch([
       env.DB.prepare('INSERT INTO students (account_id, person_id, matric, level) VALUES (?, ?, ?, ?) ON CONFLICT (account_id, person_id) DO UPDATE SET matric = excluded.matric, level = excluded.level').bind(m.account_id, person.id, matric, level),
       env.DB.prepare("INSERT OR IGNORE INTO roles (person_id, account_id, role, scope, created_at) VALUES (?, ?, 'student', '', ?)").bind(person.id, m.account_id, nowIso()),
+      consentStmt(env, m.account_id, person.id),   // they chose to register
+      env.DB.prepare("DELETE FROM invites WHERE account_id = ? AND person_id = ? AND role = 'student'").bind(m.account_id, person.id),
     ]);
     await audit(env, m.account_id, person.id, 'student registered by QR', matric);
   }
@@ -309,6 +313,7 @@ export async function done(ctx) {
   const r = await checkinWithDevice(env, person, m, device, p.at);
   if (r.ok) cookies.push(pendingCookie(request, '', 0));
   if (r.ok) return success(ctx, m, person, r.already, cookies, false);
+  if (r.reason === 'new_phone' && !(await hasConsent(env, m.account_id, person.id))) return result(ctx, { ok: false, title: 'Accept your department first', error: `Open My page and accept ${m.account_name}. Then scan again and show your lecturer.` }, cookies);
   return result(ctx, { ok: false, title: r.reason === 'new_phone' ? 'See your lecturer' : r.reason === 'shared_phone' ? 'Use your own phone' : 'Not checked in', error: r.error, phone: r.reason === 'new_phone' }, cookies);
 }
 

@@ -1,5 +1,6 @@
 // Pages outside any one account: landing, sign-in, my page, opening an account, joining one, check-in.
 
+import { consentStmt, tooMany, waitingFor } from './consent.js';
 import { ownerNotices } from './ownerusage.js';
 import { html, raw, form, redirect, nowIso, slugify, shortCode, randomId, fmtTime, json, HttpError, parseLevel, levelInput, LEVEL_ERROR } from './util.js';
 import { tzOf, localNow, COUNTRIES, countryByCode, tzForCountry } from './tz.js';
@@ -30,7 +31,7 @@ export async function landing(ctx) {
     ['🏛️', '#3b5bfd', 'One account per unit', 'A university, faculty or department opens its own account. Up to 50 students is free.'],
     ['🧭', '#8b5cf6', 'Roles that fit', 'Deans, HODs, administrators, exam officers, level advisers, lecturers and students each see what they need.'],
     ['⚡', '#f59e0b', 'Clash checks', 'The timetable refuses double-booked venues, lecturers and levels before they reach students.'],
-    ['📶', '#10b981', 'Weak-network ready', 'Check-ins are kept on the phone with no signal and sent when the connection returns.'],
+    ['📶', '#10b981', 'Weak-network ready', 'A secured phone keeps your check-in when there is no signal and sends it when the connection returns.'],
   ];
   return page({ title: 'Welcome', heading: 'Erionka: your department, in one place', description: 'Free, open-source academic platform for universities and departments: calendars, timetables, class check-in on weak networks, assessments and results.', person, body: html`${site.announcement ? html`<div class="note">${site.announcement}</div>` : ''}<section class="hero">
     <div>
@@ -57,7 +58,7 @@ export async function landing(ctx) {
       <p>Every one of those figures carries its evidence. A check-in records the phone and the minute; a corrected register, an approval or a changed mark records who made it and when. Reports and downloads are built from the same records, so the numbers a department shows can always be traced back.</p>
       <ul class="why">
         <li><b>Proof, not paperwork.</b> Attendance, approvals and marks are recorded once, with who and when, and exported to Excel, PDF or CSV.</li>
-        <li><b>Made for real classrooms.</b> It runs in any browser on any phone, keeps check-ins when there is no signal, and handles halls of hundreds.</li>
+        <li><b>Made for real classrooms.</b> It runs in any browser on any phone, keeps a secured phone’s check-ins when there is no signal, and handles halls of hundreds.</li>
         <li><b>Open and yours.</b> Free for up to 50 students, open source under the AGPL, and files stay in your institution’s own Google Drive.</li>
       </ul>
     </div>
@@ -106,6 +107,7 @@ export async function me(ctx) {
   const { env, person, url } = ctx;
   if (!person) return redirect('/login?next=/me');
   const { results } = await env.DB.prepare('SELECT r.role, r.scope, a.slug, a.name, a.kind, a.institution FROM roles r JOIN accounts a ON a.id = r.account_id WHERE r.person_id = ? AND (a.demo = 0 OR ?) ORDER BY a.name, r.role').bind(person.id, ctx.demo ? 1 : 0).all();
+  const answers = await waitingFor(ctx);
   const { results: pending } = await env.DB.prepare("SELECT j.role, a.name FROM join_requests j JOIN accounts a ON a.id = j.account_id WHERE j.person_id = ? AND j.status = 'pending'").bind(person.id).all();
   const accounts = new Map();
   for (const r of results) {
@@ -126,6 +128,7 @@ export async function me(ctx) {
   classes.sort((a, b) => a.start_min - b.start_min);
   return page({ title: 'My page', person, flash: flash(url), body: html`<h1>${person.name}</h1><p class="muted">${person.email}</p>
     ${isOwner(env, person) ? html`${await ownerNotices(env)}<p><a class="btn" href="/owner">Owner console</a>${ctx.demo ? html` <a class="btn quiet" href="/owner?tab=demo">Demo</a>` : ''}</p>` : ''}
+    ${answers}
     ${results.length ? profileForm(person, results.some((r) => r.role !== 'student')) : ''}
     ${results.some((r) => r.role === 'student') ? html`<p><a class="btn quiet" href="/me/passkey">Your check-in phone</a></p>` : ''}
     <h2>My accounts</h2>${accounts.size ? html`<table><tr><th>Account</th><th>My roles</th></tr>${[...accounts.values()].map((a) => html`<tr><td><a href="/a/${a.slug}">${a.name}</a>${a.institution ? html` <span class="muted">· ${a.institution}</span>` : ''}</td><td>${a.roles.join(', ')}</td></tr>`)}</table>`
@@ -148,6 +151,7 @@ export async function openAccount(ctx) {
     if (kind !== 'university' && (!f.institution || f.institution.length < 3)) return redirect('/new?msg=' + encodeURIComponent('Error: enter the university or college it belongs to.'));
     const domain = String(f.email_domain || '').toLowerCase().replace(/^@/, '');
     if (domain && !/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain)) return redirect('/new?msg=' + encodeURIComponent('Error: the email domain should look like unilag.edu.ng.'));
+    if (!isOwner(env, person) && (await tooMany(env, person.id, 'open', 3, 864e5))) return redirect('/new?msg=' + encodeURIComponent('Error: you can open 3 accounts a day. Try again tomorrow.'));
     const base = slugify(`${f.name} ${f.institution || ''}`) || 'account';
     let slug = base;
     for (let i = 2; await env.DB.prepare('SELECT 1 FROM accounts WHERE slug = ?').bind(slug).first(); i++) slug = `${base}-${i}`;
@@ -156,6 +160,7 @@ export async function openAccount(ctx) {
     await env.DB.prepare('INSERT INTO accounts (id, slug, name, kind, institution, email_domain, join_code, created_at, country, timezone) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
       .bind(id, slug, f.name.slice(0, 120), kind, kind === 'university' ? f.name.slice(0, 120) : f.institution.slice(0, 120), domain || null, shortCode(8), nowIso(), country, tzForCountry(country)).run();
     await env.DB.prepare('INSERT INTO roles (person_id, account_id, role, scope, created_at) VALUES (?, ?, ?, ?, ?)').bind(person.id, id, 'admin', '', nowIso()).run();
+    await consentStmt(env, id, person.id).run();
     if (kind === 'department' && f.i_am_hod === '1') await env.DB.prepare('INSERT INTO roles (person_id, account_id, role, scope, created_at) VALUES (?, ?, ?, ?, ?)').bind(person.id, id, 'hod', '', nowIso()).run();
     await audit(env, id, person.id, 'account.open', `${kind} ${f.name}`);
     return redirect(`/a/${slug}?msg=` + encodeURIComponent('Account opened. Next: set the semester dates, then share the join code.'));
@@ -190,6 +195,7 @@ export async function join(ctx) {
   if (!person) return redirect('/login?next=' + encodeURIComponent(`/join?as=${as}`));
   if (request.method === 'POST') {
     const f = await form(request);
+    if (await tooMany(env, person.id, 'join', 10, 36e5)) return redirect(`/join?as=${as}&msg=` + encodeURIComponent('Error: too many tries. Wait an hour, or ask your department for the code.'));
     const acc = await env.DB.prepare('SELECT * FROM accounts WHERE join_code = ?').bind(String(f.code || '').toUpperCase().replace(/\s/g, '')).first();
     if (!acc || (acc.demo && !ctx.demo)) return redirect(`/join?as=${as}&msg=` + encodeURIComponent('Error: no account has that join code.'));
     const role = JOIN_ROLES[f.role] ? f.role : 'student';
@@ -217,17 +223,17 @@ export async function join(ctx) {
 
 // ---------------------------------------------------------------- check-in
 
-// Records one check-in. `at` is when the student pressed the button (it may be earlier if the phone was offline).
+// Records one check-in. A phone unlocked with its passkey signs the time the student pressed the button, so that check-in
+// may arrive later (up to 24 hours). Anything else counts at the moment it arrives, and only while check-in is open.
 // `signed` is what verifySigned returned, or null; `device` is the phone's cookie.
 export async function recordCheckin(env, person, code, atIso, now = new Date(), { signedBy = null, device = null } = {}) {
   const c = String(code || '').toUpperCase().replace(/\s/g, '');
   if (!/^[A-Z0-9]{6}$/.test(c)) return { ok: false, error: 'Enter the 6-character code shown in class.' };
-  const at = atIso && !Number.isNaN(Date.parse(atIso)) ? new Date(atIso) : now;
+  const at = signedBy && atIso && !Number.isNaN(Date.parse(atIso)) ? new Date(atIso) : now;
   if (at > new Date(now.getTime() + 2 * 60e3)) return { ok: false, error: 'Your phone clock is ahead. Check the time and try again.' };
-  // Offline check-ins are accepted if they were made while the code was open and arrive within 24 hours.
   const m = await env.DB.prepare('SELECT m.*, c.code AS course_code, a.passkey_mode FROM meetings m JOIN courses c ON c.id = m.course_id JOIN accounts a ON a.id = m.account_id WHERE m.code = ? AND m.opens_at <= ? AND m.closes_at > ? ORDER BY m.opens_at DESC LIMIT 1')
     .bind(c, at.toISOString(), at.toISOString()).first();
-  if (!m) return { ok: false, error: 'That code is not open. Check it, or ask your lecturer.' };
+  if (!m) return { ok: false, error: signedBy ? 'That code was not open then. Check it, or ask your lecturer.' : 'That code is not open. Check it. If check-in has closed, ask your lecturer to mark you by hand.' };
   if (!m.code_ok) return { ok: false, error: 'Typed codes are off for this class. Scan the QR code on the screen, or see your lecturer.' };
   if (now - new Date(m.closes_at) > 864e5) return { ok: false, error: 'This check-in arrived more than a day late.' };
   const reg = await env.DB.prepare('SELECT 1 FROM registrations WHERE course_id = ? AND person_id = ? AND account_id = ?').bind(m.course_id, person.id, m.account_id).first();
@@ -273,7 +279,7 @@ export async function checkin(ctx) {
 
 const codeForm = html`<form class="box" method="post" action="/checkin" id="checkin-form"><label>Code shown in class<input name="code" required maxlength="6" autocapitalize="characters" autocomplete="off" style="font-size:24px;letter-spacing:4px"></label>
     <input type="hidden" name="at"><button>Check in</button> <button type="button" class="quiet" id="no-unlock" hidden>Check in without unlocking</button></form>
-    <p class="muted" id="queue-note" role="status">No data? Press Check in anyway: your phone keeps it and sends it when you are back online today.</p>`;
+    <p class="muted" id="queue-note" role="status">No data? A secured phone keeps your check-in and sends it later today. Without one, it must arrive before check-in closes.</p>`;
 
 // Shown by the service worker when there is no connection. It names nobody, so it is safe to keep on any phone.
 export function checkinOffline() {

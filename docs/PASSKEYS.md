@@ -26,7 +26,7 @@ The student asks (My page › Your check-in phone). A lecturer of one of the stu
 ## Limits to know about
 
 - **Domain.** A passkey works only on the hostname it was made on. Moving Erionka to a new address means every student secures their phone again. `PASSKEY_RP_ID` (a Worker variable) can name a parent domain you own, so that all its subdomains share passkeys. It cannot bridge from `workers.dev` to another domain.
-- **Offline check-ins trust the phone's clock.** They are accepted for 24 hours after class and marked "offline" on the register. A student who is sent the code or a photo of the QR could set their clock back and sign from elsewhere.
+- **Offline check-ins trust the phone's clock.** They are accepted for 24 hours after class, only when signed by a secured phone, and marked "offline" on the register. A typed code from a phone that is not secured counts when it arrives, and only while check-in is open. A student who is sent the code or a photo of the QR could set their clock back and sign from elsewhere.
 - **Fixed QR codes.** A lecturer can choose a code that stays the same until check-in closes. A photo of it works from anywhere until then, although a secured phone must still be unlocked. The changing code is the default.
 - **Synced passkeys** follow the student's Google or Apple account to their other devices. The Phones page shows "synced".
 - **No attestation.** A technically skilled student could imitate a phone in software. Passkeys stop casual cheating, not determined cheating.

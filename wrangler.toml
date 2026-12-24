@@ -3,7 +3,7 @@
 name = "erionka"
 main = "src/index.js"
 compatibility_date = "2026-11-01"
-workers_dev = true
+workers_dev = false      # only erionka.com: the free workers.dev address would go round the firewall
 preview_urls = false
 keep_vars = true          # keep variables and secrets added in the Cloudflare dashboard between deploys
 

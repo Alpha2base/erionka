@@ -22,6 +22,8 @@
   var LOCKED = 'Your phone was not unlocked, so you are not checked in yet. Try again.';
   var SAVED = 'No connection: check-in saved on this phone. It will be sent automatically when you are back online today.';
 
+  var UNSIGNED = 'No connection. Your phone keeps trying, but this counts only if it arrives before check-in closes. If it does not, ask your lecturer to mark you by hand.';
+
   // ---- Typed code
   var f = $('checkin-form');
   if (f && Q) {
@@ -32,7 +34,7 @@
       return Q.send(item).then(function (res) {
         if (res.body.ok) f.reset();
         Q.note(res.body.ok ? (res.body.already ? 'Already checked in to ' : 'You are checked in to ') + res.body.course + '.' : res.body.error);
-      }, function () { Q.add(item); f.reset(); Q.note(SAVED); });
+      }, function () { Q.add(item); f.reset(); Q.note(item.response ? SAVED : UNSIGNED); });
     };
     var submit = function (unlock) {
       var code = f.elements.code.value.trim().toUpperCase(), at = new Date().toISOString();

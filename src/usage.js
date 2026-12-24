@@ -146,6 +146,7 @@ export async function hourly(env, { state } = {}) {
   await use.refresh();
   // Deleting counts as writing, so only spare writes are used: up to 60% of the day's limit, 80% in its last hour.
   const upTo = (new Date().getUTCHours() === 23 ? 0.8 : 0.6) * LIMITS.writes;
+  await env.DB.prepare('DELETE FROM tries WHERE at < ?').bind(Date.now() - 2 * 864e5).run();
   const { results: waiting } = await env.DB.prepare('SELECT id, slug, name, clear_before FROM accounts WHERE clear_before IS NOT NULL ORDER BY clear_before').all();
   let left = 12;
   for (const a of waiting) {

@@ -366,7 +366,7 @@ export async function directory(ctx) {
   need(access.member);
   // Staff see names, roles, phone numbers and emails; students see names and roles only.
   const full = access.staff;
-  const { results } = await env.DB.prepare(`SELECT p.id, p.name, p.email, p.phone, GROUP_CONCAT(r.role, ',') AS roles FROM roles r JOIN people p ON p.id = r.person_id
+  const { results } = await env.DB.prepare(`SELECT p.id, p.name, p.email, CASE WHEN EXISTS (SELECT 1 FROM consents k WHERE k.account_id = r.account_id AND k.person_id = p.id) THEN p.phone END AS phone, GROUP_CONCAT(r.role, ',') AS roles FROM roles r JOIN people p ON p.id = r.person_id
     WHERE r.account_id = ? AND r.role != 'student' GROUP BY p.id ORDER BY p.name`).bind(account.id).all();
   const { results: teach } = await env.DB.prepare(`SELECT c.lecturer_id AS pid, c.code FROM courses c WHERE c.account_id = ? AND c.lecturer_id IS NOT NULL
     UNION SELECT cs.person_id, c.code FROM course_staff cs JOIN courses c ON c.id = cs.course_id WHERE cs.account_id = ?`).bind(account.id, account.id).all();

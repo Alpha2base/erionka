@@ -3,8 +3,9 @@
 import { takeAttendance, register, codeSettings, meetingCode } from './attendance.js';
 import { html, text, redirect, HttpError } from './util.js';
 import { page } from './layout.js';
-import { currentPerson, isOwner, startGoogle, finishGoogle, clearCookie, demoAllowed, isDemoPerson, DEMO_COOKIE } from './auth.js';
+import { currentPerson, isOwner, startGoogle, finishGoogle, clearCookie, demoAllowed, isDemoPerson, DEMO_COOKIE, ownerBehind, endSessions, signMessage, checkMessage } from './auth.js';
 import { accessFor } from './roles.js';
+import { answerDepartment } from './consent.js';
 import { getAccountBySlug } from './data.js';
 import { landing, login, me, openAccount, join, checkin, checkinApi, checkinOffline } from './home.js';
 import { phonePage, enrolOptions, enrolFinish, phonesPage } from './passkey.js';
@@ -49,7 +50,7 @@ function sameOrigin(request) {
 
 const asset = (body, type, cache = 'public, max-age=3600') => new Response(body, { headers: { 'content-type': type, 'cache-control': cache } });
 
-async function route(request, env, usage) {
+async function route(request, env, usage, seen) {
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/+$/, '') || '/';
   const method = request.method;
@@ -72,6 +73,8 @@ async function route(request, env, usage) {
   // The demo and its people are for the owner alone (or everyone, on a copy with DEMO_MODE = "1").
   const demo = await demoAllowed(env, request, person);
   if (isDemoPerson(person) && !demo) person = null;
+  seen.id = person?.id;
+  if (url.searchParams.has('msg')) await checkMessage(env, person?.id, url);
   const ctx = { request, env, url, person, demo, usage: usage?.now(), meter: usage };
 
   const q = /^\/q\/([0-9a-f.]+)$/.exec(path);
@@ -87,6 +90,7 @@ async function route(request, env, usage) {
   if (path === '/auth/demo' && method === 'POST') return demoSignIn(ctx);
   if (path === '/demo') return demoPage(ctx);
   if (path === '/logout' && method === 'POST') {
+    await endSessions(env, [person, await ownerBehind(env, request, person)]);
     const out = redirect('/', 303, { 'set-cookie': clearCookie(request) });
     out.headers.append('set-cookie', clearCookie(request, DEMO_COOKIE));
     return out;
@@ -94,6 +98,7 @@ async function route(request, env, usage) {
   if (path === '/privacy') return privacyPage(ctx);
   const pv = /^\/privacy\/([a-z0-9-]+)$/.exec(path);
   if (pv) return privacyPage(ctx, pv[1]);
+  if (path === '/me/departments' && method === 'POST') return answerDepartment(ctx);
   if (path === '/me/phone' && method === 'POST') return savePhone(ctx);
   if (path === '/me/passkey') return phonePage(ctx);
   if (path === '/me/passkey/options' && method === 'POST') return enrolOptions(ctx);
@@ -167,9 +172,12 @@ export default {
     const usage = await meter(env);
     if (usage) env = usage.env;
     let res;
+    const seen = {};
     try {
       const why = await usage?.check(request);
-      res = why ? restPage(request, why) : await route(request, env, usage);
+      res = why ? restPage(request, why) : await route(request, env, usage, seen);
+      const to = res.headers.get('location');
+      if (to && /[?&]msg=/.test(to)) { res = new Response(res.body, res); res.headers.set('location', await signMessage(env, seen.id, to, request.url)); }
     } catch (e) {
       if (usage && isLimitError(e)) {
         console.error(e);

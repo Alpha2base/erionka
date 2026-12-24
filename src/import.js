@@ -7,6 +7,7 @@
 //   - every import is recorded in the audit log.
 // Rows are written with a few multi-row statements, to stay inside the free plan's 50 queries per request.
 
+import { alreadyHere } from './consent.js';
 import { html, nowIso, randomId, HttpError, parseLevel } from './util.js';
 import { page } from './layout.js';
 import { audit, studentCount, currentSemester, cleanProgramme, parseProgrammeTypes } from './data.js';
@@ -29,7 +30,7 @@ export const KINDS = {
     label: 'Students',
     fields: { matric: ['matric number', 'matricno', 'reg no', 'registration number'], name: ['full name', 'student name'], email: ['email address', 'gmail', 'google email'], level: ['current level'], programme: ['program', 'course of study', 'degree'] },
     required: ['matric', 'name', 'email', 'level'],
-    template: [['Matric', 'Name', 'Email', 'Level', 'Programme'], ['CSC/2024/001', 'Chioma Adeyemi', 'chioma.adeyemi@gmail.com', '300', 'B.Sc. Computer Science']],
+    template: [['Matric', 'Name', 'Email', 'Level', 'Programme'], ['CSC/2024/001', 'Chioma Adeyemi', 'chioma.adeyemi@example.com', '300', 'B.Sc. Computer Science']],
     help: 'Email is the Google (Gmail) address the student signs in with. Level in hundreds (100 to 1000). Programme is optional, and decides which courses are compulsory for them.',
   },
   courses: {
@@ -86,7 +87,7 @@ function report(r) {
 // ---------------------------------------------------------------- students
 
 async function importStudents(ctx, records, commit) {
-  const { env, account } = ctx;
+  const { env, account, person } = ctx;
   const problems = [], good = [];
   const seenEmail = new Set(), seenMatric = new Set();
   for (const r of records) {
@@ -105,28 +106,34 @@ async function importStudents(ctx, records, commit) {
   const idOf = new Map(people.map((p) => [p.email.toLowerCase(), p.id]));
   const matricOwner = new Map(taken.map((t) => [t.matric, t.person_id]));
   const { results: already } = await env.DB.prepare('SELECT person_id FROM students WHERE account_id = ? AND person_id IN (SELECT value FROM json_each(?))').bind(account.id, JSON.stringify([...idOf.values()])).all();
+  const here = await alreadyHere(env, account.id, [...idOf.values()]);
+  const { results: asked } = await env.DB.prepare("SELECT person_id FROM invites WHERE account_id = ? AND role = 'student'").bind(account.id).all();
+  const invited = new Set(asked.map((a) => a.person_id));
   const enrolled = new Set(already.map((a) => a.person_id));
-  let count = await studentCount(env, account.id);
+  let count = (await studentCount(env, account.id)) + invited.size;
   const ok = [];
   let added = 0, updated = 0;
   for (const g of good) {
     const id = idOf.get(g.email) || null;
     const owner = matricOwner.get(g.matric);
     if (owner && owner !== id) { problems.push({ line: g.line, what: g.what, why: 'That matric number already belongs to another student here.' }); continue; }
-    const isNew = !id || !enrolled.has(id);
+    const isNew = !id || !(enrolled.has(id) || invited.has(id));
     if (isNew && count >= account.student_cap) { problems.push({ line: g.line, what: g.what, why: `The account’s limit of ${account.student_cap} students is reached. Verify the account to raise it.` }); continue; }
     if (isNew) { count++; added++; } else updated++;
-    ok.push({ ...g, id: id || `p-${randomId(9)}`, newPerson: !id });
+    ok.push({ ...g, id: id || `p-${randomId(9)}`, newPerson: !id, invite: Boolean(id) && !here.has(id) });
   }
   problems.sort((a, b) => a.line - b.line);
-  const summary = `${added} new, ${updated} updated`;
+  const invites = ok.filter((o) => o.invite), direct = ok.filter((o) => !o.invite);
+  const summary = `${added} new, ${updated} updated${invites.length ? `, of whom ${invites.length} already use${invites.length === 1 ? 's' : ''} Erionka and must accept on My page first` : ''}`;
   if (!commit || !ok.length) return { ok: ok.length, saved: 0, problems, summary };
   const now = nowIso();
   const stmts = [
     ...multiInsert('INSERT INTO people (id, email, name, created_at) VALUES ? ON CONFLICT (email) DO NOTHING', ok.filter((o) => o.newPerson).map((o) => [o.id, o.email, o.name, now])),
     ...multiInsert(`INSERT INTO students (account_id, person_id, matric, level, programme) VALUES ? ON CONFLICT (account_id, person_id) DO UPDATE SET matric = excluded.matric, level = excluded.level, programme = COALESCE(excluded.programme, students.programme)`,
-      ok.map((o) => [account.id, o.id, o.matric, o.level, o.programme])),
-    ...multiInsert("INSERT OR IGNORE INTO roles (person_id, account_id, role, scope, created_at) VALUES ?", ok.map((o) => [o.id, account.id, 'student', '', now])),
+      direct.map((o) => [account.id, o.id, o.matric, o.level, o.programme])),
+    ...multiInsert('INSERT INTO invites (account_id, person_id, role, matric, level, programme, created_by, created_at) VALUES ? ON CONFLICT (account_id, person_id, role, scope) DO UPDATE SET matric = excluded.matric, level = excluded.level, programme = excluded.programme',
+      invites.map((o) => [account.id, o.id, 'student', o.matric, o.level, o.programme, person.id, now])),
+    ...multiInsert("INSERT OR IGNORE INTO roles (person_id, account_id, role, created_at) VALUES ?", direct.map((o) => [o.id, account.id, 'student', now])),
   ];
   await env.DB.batch(stmts.map((s) => env.DB.prepare(s)));
   return { ok: ok.length, saved: ok.length, problems, summary };

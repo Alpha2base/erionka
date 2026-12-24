@@ -7,8 +7,8 @@ import { html, raw, json, nowIso, randomId, HttpError } from './util.js';
 import { isOwner } from './auth.js';
 import { audit } from './data.js';
 
-// Every table, parents before children. Left out: checkin_nonces (only stops a signed check-in being replayed), usage_days and owner_notices (about this copy of the site).
-export const TABLES = ['settings', 'accounts', 'people', 'roles', 'students', 'join_requests', 'semesters', 'events', 'venues', 'courses', 'course_staff', 'course_programmes', 'slots', 'registrations',
+// Every table, parents before children. Left out: checkin_nonces (only stops a signed check-in being replayed), usage_days, owner_notices and tries (about this copy of the site).
+export const TABLES = ['settings', 'accounts', 'people', 'roles', 'students', 'join_requests', 'consents', 'invites', 'semesters', 'events', 'venues', 'courses', 'course_staff', 'course_programmes', 'slots', 'registrations',
   'devices', 'passkeys', 'phone_requests', 'meetings', 'checkins', 'spot_checks', 'materials', 'assessments', 'questions', 'submissions', 'notifications', 'audit'];
 // Whoever has the sign-in key could sign in as anyone, so it never leaves the site and is never taken from a file.
 const PRIVATE_SETTINGS = ['session_secret', 'site_id', 'export_round'];
@@ -25,7 +25,7 @@ export async function siteId(env) {
 const columnsOf = async (env, table) => (await env.DB.prepare(`SELECT name, pk FROM pragma_table_info('${table}') ORDER BY cid`).all()).results;
 
 // Never in a file. QR secrets: left out as a column, so a restore never blanks the one an open class is using. The rest is about this site's own backups.
-const STAYS = { meetings: ['secret'], accounts: ['exported_at', 'clear_before'] };
+const STAYS = { meetings: ['secret'], accounts: ['exported_at', 'clear_before'], people: ['sessions_from'] };
 export const exportColumns = async (env, table) => (await columnsOf(env, table)).map((c) => c.name).filter((c) => !STAYS[table]?.includes(c));
 
 export function backupPanel() {

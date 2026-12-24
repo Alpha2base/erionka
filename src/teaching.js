@@ -222,10 +222,12 @@ async function getAssessment(ctx, id) {
 // if the course has no one else, the HOD moderates.
 
 export const MODERATION = { none: 'Not sent for moderation', requested: 'Waiting for moderation', approved: 'Moderated and approved', changes: 'Moderator asked for changes' };
-const PERSON_COLS = 'p.id, p.name, p.email, p.phone, p.whatsapp, p.notify_via';
+// Phone numbers only of people who accepted the account (?1).
+const ACCEPTED = 'EXISTS (SELECT 1 FROM consents k WHERE k.account_id = ?1 AND k.person_id = p.id)';
+const PERSON_COLS = `p.id, p.name, p.email, CASE WHEN ${ACCEPTED} THEN p.phone END AS phone, CASE WHEN ${ACCEPTED} THEN p.whatsapp END AS whatsapp, p.notify_via`;
 
 async function headsOf(env, accountId) {
-  const { results } = await env.DB.prepare(`SELECT DISTINCT ${PERSON_COLS}, r.role FROM roles r JOIN people p ON p.id = r.person_id WHERE r.account_id = ? AND r.role IN ('hod', 'admin') ORDER BY p.name`).bind(accountId).all();
+  const { results } = await env.DB.prepare(`SELECT DISTINCT ${PERSON_COLS}, r.role FROM roles r JOIN people p ON p.id = r.person_id WHERE r.account_id = ?1 AND r.role IN ('hod', 'admin') ORDER BY p.name`).bind(accountId).all();
   const hods = results.filter((r) => r.role === 'hod');
   return hods.length ? hods : results.filter((r) => r.role === 'admin');
 }
@@ -235,8 +237,8 @@ export async function moderatorsFor(ctx, a, requester = a.moderation_by) {
   const { env, account } = ctx;
   if (a.kind === 'exam') return headsOf(env, account.id);
   const { results } = await env.DB.prepare(`SELECT ${PERSON_COLS} FROM people p WHERE p.id IN (
-      SELECT lecturer_id FROM courses WHERE id = ? AND account_id = ? UNION SELECT person_id FROM course_staff WHERE course_id = ? AND account_id = ?) ORDER BY p.name`)
-    .bind(a.course_id, account.id, a.course_id, account.id).all();
+      SELECT lecturer_id FROM courses WHERE id = ?2 AND account_id = ?1 UNION SELECT person_id FROM course_staff WHERE course_id = ?2 AND account_id = ?1) ORDER BY p.name`)
+    .bind(account.id, a.course_id).all();
   const team = results.filter((p) => p.id !== requester);
   return team.length ? team : (await headsOf(env, account.id)).filter((p) => p.id !== requester);
 }
@@ -454,7 +456,8 @@ async function take(ctx, a) {
   const qs = a.shuffle ? shuffled(await questionsOf(ctx, a.id), person.id + a.id) : await questionsOf(ctx, a.id);
   const ends = a.time_limit_min ? new Date(Date.parse(sub.started_at) + a.time_limit_min * 60e3).toISOString() : null;
   const saved = (() => { try { return JSON.parse(sub.answers || '{}'); } catch { return {}; } })();
-  return view(ctx, a.title, '/assessments', html`${head}${ends ? html`<div class="timer-pill" id="countdown" data-ends="${ends}">Time left: <b>–</b></div>` : ''}
+  return view(ctx, a.title, '/assessments', html`${head}${ends ? html`<div class="timer-pill" id="countdown" data-ends="${ends}">Time left: <b>–</b></div>`
+    : a.due_at ? html`<div class="note">This closes at the due time above. In the last hour a clock appears here, and your answers are handed in when it reaches zero. Later answers are refused.</div><div class="timer-pill" id="countdown" data-ends="${a.due_at}" data-last-hour="1" style="display:none">Closes in: <b>–</b></div>` : ''}
     <form method="post" class="quiz" id="quiz"><input type="hidden" name="action" value="submit">
     ${qs.map((q, i) => html`<fieldset class="card q"><legend><span class="qn">${i + 1}</span> ${q.prompt}${q.required ? html` <span class="req" aria-label="required">*</span>` : ''} <small class="muted">${fmt(q.points)} pt${q.points === 1 ? '' : 's'}</small></legend>${field(q, saved[q.id])}</fieldset>`)}
     <button class="big">Submit</button></form>`);
@@ -483,6 +486,8 @@ async function review(ctx, a, sub) {
     return html`<li class="card q ${m === null ? '' : m > 0 ? 'right' : 'wrong'}"><p class="prompt">${q.prompt}</p><p>Your answer: <b>${given ?? '–'}</b></p>${m === null ? html`<p class="muted small">Marked by hand.</p>` : m > 0 ? html`<p class="good small">Correct</p>` : html`<p class="bad small">Correct answer: ${showKey(q)}</p>`}</li>`; })}</ol>`;
 }
 
+const GRACE = 2 * 60e3; // time for a slow connection to deliver an automatic hand-in
+
 async function answerPost(ctx, a) {
   const { env, account, person, request } = ctx;
   need(ctx.access.student && a.published && (await registered(ctx, a.course_id)), 'This assessment is not open to you.');
@@ -493,8 +498,9 @@ async function answerPost(ctx, a) {
   if (sub && sub.status !== 'started') return back('Error: you have already handed this in.');
   const now = nowIso();
   const closed = windowState(a, now, tzOf(ctx.account));
-  // A timed attempt already under way may finish a little after the due time, within its own limit.
-  if (closed && !(action === 'submit' && sub)) return back(`Error: ${closed}`);
+  // An attempt already under way: a timed one may finish within its own limit; any other must arrive by the due time.
+  const late = a.due_at && Date.now() > Date.parse(a.due_at) + GRACE;
+  if (closed && !(action === 'submit' && sub && (a.time_limit_min || !late))) return back(`Error: ${closed}`);
   if (action === 'start' && a.mode === 'online') {
     await env.DB.prepare("INSERT OR IGNORE INTO submissions (account_id, assessment_id, person_id, status, started_at) VALUES (?, ?, ?, 'started', ?)").bind(account.id, a.id, person.id, now).run();
     return back();
@@ -511,7 +517,6 @@ async function answerPost(ctx, a) {
   if (action === 'done' && a.mode === 'external') { await save(['status', 'submitted_at'], ['submitted', now]); return back('Thank you. Your lecturer will enter your mark.'); }
   if (action === 'submit' && a.mode === 'online') {
     if (!sub) return back('Error: press Start first.');
-    const GRACE = 2 * 60e3; // time for a slow connection to deliver an automatic hand-in
     if (a.time_limit_min && Date.now() > Date.parse(sub.started_at) + a.time_limit_min * 60e3 + GRACE) {
       await env.DB.prepare("UPDATE submissions SET status = 'submitted', submitted_at = ? WHERE id = ?").bind(now, sub.id).run();
       return back('Error: time ran out before your answers arrived. Speak to your lecturer.');
